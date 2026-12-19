@@ -32,6 +32,11 @@ function databaseUrlFor(name: string) {
   const raw = process.env.DATABASE_URL;
   if (!raw) throw new Error("DATABASE_URL is not set");
   const url = new URL(raw);
+  if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") {
+    throw new Error(
+      "Migration tests only use the local database. DATABASE_URL host must be 127.0.0.1 or localhost.",
+    );
+  }
   url.pathname = `/${name}`;
   return url.toString();
 }
