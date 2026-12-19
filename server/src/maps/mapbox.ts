@@ -53,7 +53,10 @@ export function createMapboxAdapter(
 
     try {
       return await response.json();
-    } catch {
+    } catch (error) {
+      if (isAbortOrTimeout(error)) {
+        throw new MapboxAdapterError("timeout", "Mapbox request timed out");
+      }
       throw new MapboxAdapterError("mapbox_error", "Mapbox request failed");
     }
   }

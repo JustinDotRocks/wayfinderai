@@ -206,6 +206,45 @@ describe("Mapbox adapter", () => {
     }
   });
 
+  it("throws MapboxAdapterError with timeout when the body stalls", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async (_url, init) => {
+      const stream = new ReadableStream({
+        start(controller) {
+          const abort = () => {
+            const error = new Error("The operation was aborted due to timeout");
+            error.name = "TimeoutError";
+            controller.error(error);
+          };
+
+          if (init?.signal?.aborted) {
+            abort();
+            return;
+          }
+
+          init?.signal?.addEventListener("abort", abort, { once: true });
+          controller.enqueue(new TextEncoder().encode("{"));
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const adapter = createAdapter(fetchFn, 20);
+
+    try {
+      await adapter.geocodePlace("Signal Hill");
+      throw new Error("Expected geocodePlace to time out");
+    } catch (error) {
+      expect(error).toBeInstanceOf(MapboxAdapterError);
+      expect(error).toMatchObject({
+        code: "timeout",
+        message: "Mapbox request timed out",
+      });
+    }
+  });
+
   it("does not send permanent=true on geocode requests", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse({ type: "FeatureCollection", features: [] }),
