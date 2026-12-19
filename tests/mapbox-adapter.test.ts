@@ -1,0 +1,237 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createMapboxAdapter,
+  MapboxAdapterError,
+} from "../server/src/maps/index.ts";
+
+const DUMMY_TOKEN = "test-mapbox-token";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function createAdapter(fetchFn: typeof fetch, timeoutMs = 8000) {
+  return createMapboxAdapter({
+    token: DUMMY_TOKEN,
+    fetchFn,
+    timeoutMs,
+  });
+}
+
+describe("Mapbox adapter", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("maps a mocked geocode success to Place[]", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-52.7126, 47.5615] },
+            properties: {
+              name: "Signal Hill",
+              full_address: "Signal Hill, NL, Canada",
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Signal Hill")).resolves.toEqual([
+      {
+        name: "Signal Hill",
+        longitude: -52.7126,
+        latitude: 47.5615,
+        fullAddress: "Signal Hill, NL, Canada",
+      },
+    ]);
+    expect(fetchFn).toHaveBeenCalledOnce();
+    expect(String(fetchFn.mock.calls[0]?.[0])).toContain(
+      "/search/geocode/v6/forward",
+    );
+  });
+
+  it("maps a mocked nearby search success to Place[]", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-52.709, 47.567] },
+            properties: {
+              name: "The Rooms",
+              place_formatted: "St. John's, NL, Canada",
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(
+      adapter.searchNearbyPlaces({
+        query: "museum",
+        longitude: -52.7126,
+        latitude: 47.5615,
+      }),
+    ).resolves.toEqual([
+      {
+        name: "The Rooms",
+        longitude: -52.709,
+        latitude: 47.567,
+        fullAddress: "St. John's, NL, Canada",
+      },
+    ]);
+
+    const requested = String(fetchFn.mock.calls[0]?.[0]);
+    expect(requested).toContain("/search/searchbox/v1/forward");
+    expect(requested).toContain("proximity=-52.7126%2C47.5615");
+    expect(requested).toContain("limit=5");
+  });
+
+  it("maps a mocked directions success to Route", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        code: "Ok",
+        routes: [
+          {
+            distance: 1200.5,
+            duration: 180.25,
+            geometry: {
+              type: "LineString",
+              coordinates: [
+                [-52.7126, 47.5615],
+                [-52.709, 47.567],
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(
+      adapter.computeRoute([
+        { longitude: -52.7126, latitude: 47.5615 },
+        { longitude: -52.709, latitude: 47.567 },
+      ]),
+    ).resolves.toEqual({
+      distanceMeters: 1200.5,
+      durationSeconds: 180.25,
+      geometry: [
+        { longitude: -52.7126, latitude: 47.5615 },
+        { longitude: -52.709, latitude: 47.567 },
+      ],
+    });
+
+    const requested = String(fetchFn.mock.calls[0]?.[0]);
+    expect(requested).toContain("/directions/v5/mapbox/driving/");
+    expect(requested).toContain("geometries=geojson");
+    expect(requested).toContain("overview=full");
+  });
+
+  it("throws MapboxAdapterError with mapbox_error on HTTP failure", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ message: "Unauthorized" }, 401),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    try {
+      await adapter.geocodePlace("Signal Hill");
+      throw new Error("Expected geocodePlace to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(MapboxAdapterError);
+      expect(error).toMatchObject({
+        code: "mapbox_error",
+        status: 401,
+        message: "Mapbox request failed",
+      });
+    }
+  });
+
+  it("throws MapboxAdapterError with mapbox_error when Directions code is not Ok", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ code: "NoRoute", routes: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(
+      adapter.computeRoute([
+        { longitude: -52.7126, latitude: 47.5615 },
+        { longitude: -52.709, latitude: 47.567 },
+      ]),
+    ).rejects.toMatchObject({
+      name: "MapboxAdapterError",
+      code: "mapbox_error",
+    });
+  });
+
+  it("throws MapboxAdapterError with timeout on abort", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async (_url, init) => {
+      return await new Promise<Response>((_resolve, reject) => {
+        const abort = () => {
+          const error = new Error("Aborted");
+          error.name = "AbortError";
+          reject(error);
+        };
+
+        if (init?.signal?.aborted) {
+          abort();
+          return;
+        }
+
+        init?.signal?.addEventListener("abort", abort, { once: true });
+      });
+    });
+    const adapter = createAdapter(fetchFn, 20);
+
+    try {
+      await adapter.geocodePlace("Signal Hill");
+      throw new Error("Expected geocodePlace to time out");
+    } catch (error) {
+      expect(error).toBeInstanceOf(MapboxAdapterError);
+      expect(error).toMatchObject({
+        code: "timeout",
+        message: "Mapbox request timed out",
+      });
+    }
+  });
+
+  it("does not send permanent=true on geocode requests", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Signal Hill")).resolves.toEqual([]);
+
+    const requested = String(fetchFn.mock.calls[0]?.[0]);
+    expect(requested).not.toContain("permanent=true");
+    expect(requested.includes("permanent=false") || !requested.includes("permanent=")).toBe(
+      true,
+    );
+  });
+
+  it("never calls the live Mapbox network", async () => {
+    const globalFetch = vi.spyOn(globalThis, "fetch");
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await adapter.geocodePlace("Signal Hill");
+
+    expect(fetchFn).toHaveBeenCalledOnce();
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(String(fetchFn.mock.calls[0]?.[0])).toContain("https://api.mapbox.com");
+  });
+});
