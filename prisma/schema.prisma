@@ -1,0 +1,168 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TripStatus {
+  draft
+  confirmed
+  active
+  completed
+  cancelled
+}
+
+enum TripObjective {
+  fastest
+  fewest_stops @map("fewest stops")
+  accessible
+}
+
+enum StopKind {
+  origin
+  waypoint
+  destination
+}
+
+enum ConstraintType {
+  arrival_deadline @map("arrival deadline")
+  stop_order       @map("stop order")
+  max_detour       @map("max detour")
+  budget
+  accessibility
+  fuel_type        @map("fuel type")
+  opening_hours    @map("opening hours")
+  visit_duration   @map("visit duration")
+}
+
+enum ConstraintStrength {
+  must
+  prefer
+}
+
+enum ConstraintStatus {
+  met
+  not_met      @map("not met")
+  not_verified @map("not verified")
+}
+
+enum TripEventType {
+  created
+  confirmed
+  changed
+  rerouted
+  deleted
+}
+
+model Session {
+  id          String       @id @default(uuid()) @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at")
+  lastSeenAt  DateTime     @default(now()) @map("last_seen_at")
+  trips       Trip[]
+  preferences Preference[]
+
+  @@map("sessions")
+}
+
+model Trip {
+  id               String            @id @default(uuid()) @db.Uuid
+  sessionId        String            @map("session_id") @db.Uuid
+  originalRequest  String            @map("original_request")
+  status           TripStatus        @default(draft)
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+  idempotencyKey   String?           @unique @map("idempotency_key")
+  objective        TripObjective
+  feasible         Boolean?
+  session          Session           @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  stops            Stop[]
+  constraints      TripConstraint[]
+  clarifications   Clarification[]
+  events           TripEvent[]
+  evaluationEvents EvaluationEvent[]
+
+  @@map("trips")
+}
+
+model Stop {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tripId             String   @map("trip_id") @db.Uuid
+  position           Int
+  kind               StopKind
+  queryText          String   @map("query_text")
+  category           String?
+  plannedDurationMin Int?     @map("planned_duration_min")
+  trip               Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@unique([tripId, position])
+  @@map("stops")
+}
+
+model TripConstraint {
+  id        String             @id @default(uuid()) @db.Uuid
+  tripId    String             @map("trip_id") @db.Uuid
+  type      ConstraintType
+  strength  ConstraintStrength
+  valueText String             @map("value_text")
+  status    ConstraintStatus   @default(not_verified)
+  createdAt DateTime           @default(now()) @map("created_at")
+  trip      Trip               @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@map("trip_constraints")
+}
+
+model Clarification {
+  id          String   @id @default(uuid()) @db.Uuid
+  tripId      String   @map("trip_id") @db.Uuid
+  question    String
+  optionsJson Json     @map("options_json")
+  answer      String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  trip        Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@map("clarifications")
+}
+
+model TripEvent {
+  id         String        @id @default(uuid()) @db.Uuid
+  tripId     String        @map("trip_id") @db.Uuid
+  type       TripEventType
+  detailJson Json          @map("detail_json")
+  createdAt  DateTime      @default(now()) @map("created_at")
+  trip       Trip          @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@map("trip_events")
+}
+
+model Preference {
+  id        String   @id @default(uuid()) @db.Uuid
+  sessionId String   @map("session_id") @db.Uuid
+  key       String
+  value     String
+  createdAt DateTime @default(now()) @map("created_at")
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, key])
+  @@map("preferences")
+}
+
+model EvaluationEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  tripId          String?  @map("trip_id") @db.Uuid
+  caseId          String   @map("case_id")
+  model           String
+  modelParameters Json     @map("model_parameters")
+  promptVersion   String   @map("prompt_version")
+  latencyMs       Int      @map("latency_ms")
+  toolCallsJson   Json     @map("tool_calls_json")
+  outcome         String
+  errorType       String?  @map("error_type")
+  estCost         Decimal? @map("est_cost")
+  createdAt       DateTime @default(now()) @map("created_at")
+  trip            Trip?    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@map("evaluation_events")
+}
