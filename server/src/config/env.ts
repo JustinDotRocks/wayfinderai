@@ -31,9 +31,15 @@ const envSchema = z.object({
   PROMPT_VERSION: z.preprocess(emptyToUndefined, requiredString.default("v1")),
   PORT: z.preprocess(
     emptyToUndefined,
-    z.coerce.number().int().positive().default(3000),
+    z.coerce.number().int().positive().max(65535).default(3000),
   ),
 });
+
+const requiredNames = new Set([
+  "DATABASE_URL",
+  "MAPBOX_TOKEN",
+  "OPENAI_API_KEY",
+]);
 
 function formatEnvErrors(error: z.ZodError): string {
   const names = [
@@ -45,7 +51,11 @@ function formatEnvErrors(error: z.ZodError): string {
   ];
 
   return names
-    .map((name) => `Missing required environment variable: ${name}`)
+    .map((name) =>
+      requiredNames.has(name)
+        ? `Missing required environment variable: ${name}`
+        : `Invalid environment variable: ${name}`,
+    )
     .join("\n");
 }
 
