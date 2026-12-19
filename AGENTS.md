@@ -33,7 +33,7 @@ WayfinderAI is the Hariat Technologies assessment app: a day of trip planning ap
 These commands are added by later cards. Until then, do not invent scripts.
 
 * Install: `npm install`
-* Start the database: `docker compose up -d`
+* Start the database: `brew services start postgresql@16`
 * Migrate: `npx prisma migrate dev`
 * Start the client and server: added when those apps exist
 * Tests: `npm test`
