@@ -18,13 +18,17 @@
   font-weight: 600;
 }
 
-.plan-trip textarea {
+.plan-trip textarea,
+.plan-trip input[type='text'] {
   width: 100%;
   max-width: 40rem;
-  resize: vertical;
   font: inherit;
   padding: 0.6rem 0.75rem;
   box-sizing: border-box;
+}
+
+.plan-trip textarea {
+  resize: vertical;
 }
 
 .location-status {
