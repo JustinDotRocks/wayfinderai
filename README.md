@@ -99,7 +99,7 @@ Start the client:
 npm run dev:client
 ```
 
-The client listens on `http://127.0.0.1:5173` by default.
+Vite prints `http://localhost:5173/` by default.
 
 If `VITE_MAPBOX_PUBLIC_TOKEN` is missing, the map stays in the missing-token state and shows `Mapbox public token is missing.`
 
@@ -112,6 +112,8 @@ npm test
 ```
 
 Playwright browser tests are separate. `npm test` does not run Playwright.
+
+Playwright starts its own client on port 5173, so stop `npm run dev:client` before `npm run test:e2e`.
 
 Install the Chromium browser Playwright uses:
 
