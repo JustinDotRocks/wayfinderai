@@ -1,0 +1,40 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wayfinder
+          POSTGRES_DB: wayfinderai
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://wayfinder@127.0.0.1:5432/wayfinderai
+      MAPBOX_TOKEN: ci-dummy-mapbox-token
+      OPENAI_API_KEY: ci-dummy-openai-key
+      OPENAI_MODEL: gpt-6-luna
+      PROMPT_VERSION: v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install
+      - run: npx prisma migrate deploy
+      - run: npm test
