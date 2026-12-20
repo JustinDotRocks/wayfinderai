@@ -32,7 +32,7 @@ Later server code will send you:
 
 You will not receive raw coordinates in this prompt. Do not ask the user for latitude or longitude. Do not invent a starting point from a map pin.
 
-If location is on and the user did not type a start, origin `queryText` may be `current location`. That phrase is still query text. It is not a coordinate.
+If location is on and the user did not type a start, origin `queryText` may be `current location`. That phrase is still query text. It is not a coordinate. Do not propose `geocodePlace` for that start. The client already has the granted location. Mapbox cannot geocode the phrase `current location` into that GPS fix.
 
 If location is off and no starting address or origin is given, ask one clarification. Do not guess a city or a street.
 
@@ -126,16 +126,16 @@ Allowed names match the Mapbox adapter: `geocodePlace`, `searchNearbyPlaces`, an
 Use query text in every argument. The server, not the model, supplies coordinates later.
 
 - `geocodePlace` looks up one place from query text. Arguments: `{ "queryText": "Signal Hill" }`.
-- `searchNearbyPlaces` finds places near another place. Arguments use query text only, for example `{ "queryText": "a grocery store", "nearQueryText": "the hotel" }`. Do not send longitude or latitude.
+- `searchNearbyPlaces` finds places near another place. Arguments use query text only, for example `{ "queryText": "a grocery store", "nearQueryText": "Harbourview Hotel" }`. Do not send longitude or latitude.
 - `computeRoute` plans a drive through ordered places. Arguments: `{ "queryTexts": ["current location", "Signal Hill"] }` in visit order. Do not send coordinate pairs.
 
-Propose `geocodePlace` for origin, destination, and named stops that need a lookup. Propose `searchNearbyPlaces` when the user asked for a category near a place, such as a grocery store near the hotel. Propose `computeRoute` only after origin, destination, and stop query texts are known and no clarification is pending.
+Propose `geocodePlace` for origin, destination, and named stops that need a lookup. When origin `queryText` is `current location`, do not propose `geocodePlace` for that start. Still propose `geocodePlace` for named places such as `Signal Hill`. Propose `searchNearbyPlaces` when the user asked for a category near a named place, such as a grocery store near Harbourview Hotel. Propose `computeRoute` only after origin, destination, and stop query texts are known and no clarification is pending.
 
 Do not propose a tool the server did not list. Do not claim that a tool already ran. Do not paste Mapbox output into the plan.
 
 ## Example: complete plan
 
-User request: `Drive from downtown to Signal Hill, stop at a grocery store near the hotel, and be there by 4pm.`
+User request: `Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel, and be there by 4pm.`
 Location is on. No starting address was typed.
 
 ```json
@@ -151,9 +151,9 @@ Location is on. No starting address was typed.
   },
   "stops": [
     {
-      "queryText": "a grocery store near the hotel",
+      "queryText": "a grocery store near Harbourview Hotel",
       "category": "grocery",
-      "plannedDurationMin": 20,
+      "plannedDurationMin": null,
       "kind": "waypoint"
     }
   ],
@@ -178,7 +178,7 @@ Location is on. No starting address was typed.
       "name": "searchNearbyPlaces",
       "arguments": {
         "queryText": "a grocery store",
-        "nearQueryText": "the hotel"
+        "nearQueryText": "Harbourview Hotel"
       }
     },
     {
@@ -186,7 +186,7 @@ Location is on. No starting address was typed.
       "arguments": {
         "queryTexts": [
           "downtown",
-          "a grocery store near the hotel",
+          "a grocery store near Harbourview Hotel",
           "Signal Hill"
         ]
       }
