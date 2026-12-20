@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  loadPlannerPrompt,
+  PlannerPromptError,
+} from "../server/src/prompts/index.ts";
+
+const plannerV1Path = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../server/src/prompts/planner_v1.md",
+);
+
+function readPlannerV1(): string {
+  return readFileSync(plannerV1Path, "utf8");
+}
+
+describe("planner prompt loader", () => {
+  it("returns the v1 prompt text", () => {
+    expect(loadPlannerPrompt("v1")).toBe(readPlannerV1());
+  });
+
+  it("loads the prompt named by PROMPT_VERSION when version is omitted", () => {
+    expect(loadPlannerPrompt()).toBe(readPlannerV1());
+  });
+
+  it("fails clearly when the version file is missing", () => {
+    expect(() => loadPlannerPrompt("v999")).toThrow(PlannerPromptError);
+
+    try {
+      loadPlannerPrompt("v999");
+      throw new Error("Expected loadPlannerPrompt to fail for a missing version");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PlannerPromptError);
+      expect((error as Error).message).toBe(
+        "Missing planner prompt file for version v999: planner_v999.md",
+      );
+    }
+  });
+
+  it("rejects an invalid version before reading a file", () => {
+    expect(() => loadPlannerPrompt("../planner_v1")).toThrow(PlannerPromptError);
+
+    try {
+      loadPlannerPrompt("../planner_v1");
+      throw new Error("Expected loadPlannerPrompt to fail for an invalid version");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PlannerPromptError);
+      expect((error as Error).message).toBe(
+        "Invalid planner prompt version: ../planner_v1",
+      );
+    }
+  });
+});
