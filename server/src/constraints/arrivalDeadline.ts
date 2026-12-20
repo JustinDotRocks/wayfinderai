@@ -17,7 +17,7 @@ const PREFIXES: ReadonlyArray<{ text: string; bound: DeadlineBound }> = [
 
 const TWELVE_HOUR_TIME =
   /^(1[0-2]|[1-9])(?::([0-5]\d))?\s?(am|pm)$/;
-const TWENTY_FOUR_HOUR_TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const TWENTY_FOUR_HOUR_TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 function normalizeValueText(valueText: string): string {
   return valueText.trim().replace(/\s+/g, " ").toLowerCase();
@@ -55,11 +55,6 @@ function parseTwentyFourHourClock(
   const minute = Number(match[2]);
 
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-    return null;
-  }
-
-  // Hours 1-12 without am/pm stay ambiguous, so they are unparsed.
-  if (hour >= 1 && hour <= 12) {
     return null;
   }
 

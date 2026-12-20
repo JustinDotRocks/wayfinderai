@@ -23,6 +23,22 @@ describe("arrival deadline checker", () => {
     });
   });
 
+  it("parses 24-hour 16:00", () => {
+    expect(parseArrivalDeadline("16:00")).toEqual({
+      hour: 16,
+      minute: 0,
+      bound: "by",
+    });
+  });
+
+  it("parses 24-hour before 09:00", () => {
+    expect(parseArrivalDeadline("before 09:00")).toEqual({
+      hour: 9,
+      minute: 0,
+      bound: "before",
+    });
+  });
+
   it("returns met when the route arrives in time", () => {
     expect(
       checkArrivalDeadline({
@@ -96,6 +112,17 @@ describe("arrival deadline checker", () => {
     expect(
       checkArrivalDeadline({
         valueText: "arrive by 4",
+        departAt: DEPART_AT_3PM,
+        durationSeconds: 2700,
+      }),
+    ).toBe("not_verified");
+  });
+
+  it("returns not_verified for 9:00 without am/pm", () => {
+    expect(parseArrivalDeadline("9:00")).toBeNull();
+    expect(
+      checkArrivalDeadline({
+        valueText: "9:00",
         departAt: DEPART_AT_3PM,
         durationSeconds: 2700,
       }),
