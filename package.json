@@ -6,7 +6,8 @@
 		"server"
 	],
 	"scripts": {
-		"dev:client": "npm run dev -w client"
+		"dev:client": "npm run dev -w client",
+		"test": "vitest run tests && npm test -w client"
 	},
 	"dependencies": {
 		"@prisma/client": "6.19.3"
