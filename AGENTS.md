@@ -30,13 +30,13 @@ WayfinderAI is the Hariat Technologies assessment app: a day of trip planning ap
 
 ## Commands
 
-These commands are added by later cards. Until then, do not invent scripts.
-
 * Install: `npm install`
 * Start the database: `brew services start postgresql@16`
 * Migrate: `npx prisma migrate dev`
-* Start the client and server: added when those apps exist
+* Start the server: `npm start -w server`
+* Start the client: `npm run dev:client`
 * Tests: `npm test`
+* Browser tests: `npm run test:e2e`
 
 ## App rules
 
@@ -49,7 +49,7 @@ These commands are added by later cards. Until then, do not invent scripts.
 ## Testing
 
 * Tests are written on the same day as each feature.
-* `npm test` must pass before pushing, once that command exists.
+* `npm test` must pass before pushing.
 
 ## Safety and scope
 
