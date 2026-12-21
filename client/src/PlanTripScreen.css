@@ -34,3 +34,25 @@
 .location-status {
   margin: 0;
 }
+
+.plan-trip button {
+  width: fit-content;
+  font: inherit;
+  padding: 0.55rem 1rem;
+}
+
+.plan-error {
+  margin: 0;
+  color: #9b1c1c;
+}
+
+.plan-clarification p,
+.plan-clarification ul,
+.draft-stops {
+  margin: 0;
+}
+
+.plan-clarification ul,
+.draft-stops {
+  padding-left: 1.25rem;
+}
