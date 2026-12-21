@@ -4,6 +4,18 @@ const EARTH_RADIUS_KM = 6371;
 const TIE_DISTANCE_KM = 1;
 const DISTANT_TIE_KM = 200;
 const TWO_LETTER_QUALIFIER = /^[a-z]{2}$/;
+const GEOGRAPHIC_FEATURE_TYPES = new Set([
+  "place",
+  "city",
+  "locality",
+  "neighborhood",
+]);
+const EXTRA_WORD_FEATURE_TYPES = new Set([
+  "poi",
+  "place",
+  "locality",
+  "neighborhood",
+]);
 
 export function choosePlace(
   queryText: string,
@@ -14,7 +26,20 @@ export function choosePlace(
     return undefined;
   }
 
-  const remaining = filterByQualifiers(queryText, places);
+  let remaining = filterByQualifiers(queryText, places);
+  remaining = filterByNameAndFeature(queryText, remaining);
+  if (remaining.length === 0) {
+    return undefined;
+  }
+
+  if (isDowntownQuery(queryText)) {
+    const clustered = clusterDowntownCandidates(remaining, proximity);
+    if (!clustered) {
+      return undefined;
+    }
+    remaining = preferExplicitDowntown(queryText, clustered);
+  }
+
   if (remaining.length === 0) {
     return undefined;
   }
@@ -125,10 +150,131 @@ function contextNameMatches(place: Place, qualifier: string): boolean {
     place.placeName,
     place.localityName,
     place.neighborhoodName,
+    place.districtName,
   ].some(
     (value) =>
       value !== undefined && hasPhrase(normalizePlaceText(value), qualifier),
   );
+}
+
+function filterByNameAndFeature(queryText: string, places: Place[]): Place[] {
+  if (isBareDowntown(queryText)) {
+    return places.filter(isBareDowntownHit);
+  }
+  const cityPhrase = downtownCityPhrase(queryText);
+  if (cityPhrase) {
+    return places.filter((place) => isDowntownCityHit(place, cityPhrase));
+  }
+  return places.filter((place) => isOrdinaryNamedHit(queryText, place));
+}
+
+function isDowntownQuery(queryText: string): boolean {
+  return isBareDowntown(queryText) || downtownCityPhrase(queryText) !== undefined;
+}
+
+function isBareDowntown(queryText: string): boolean {
+  return normalizePlaceText(placePhrase(queryText)) === "downtown";
+}
+
+function downtownCityPhrase(queryText: string): string | undefined {
+  const phrase = normalizePlaceText(placePhrase(queryText));
+  if (phrase === "downtown" || !phrase.startsWith("downtown ")) {
+    return undefined;
+  }
+  const cityPhrase = phrase.slice("downtown ".length).trim();
+  return cityPhrase === "" ? undefined : cityPhrase;
+}
+
+function placePhrase(queryText: string): string {
+  return queryText.includes(",")
+    ? (queryText.split(",")[0] ?? queryText)
+    : queryText;
+}
+
+function isGeographicFeature(place: Place): boolean {
+  return Boolean(
+    place.featureType && GEOGRAPHIC_FEATURE_TYPES.has(place.featureType),
+  );
+}
+
+function isBareDowntownHit(place: Place): boolean {
+  return (
+    isGeographicFeature(place) && normalizePlaceText(place.name) === "downtown"
+  );
+}
+
+function isDowntownCityHit(place: Place, cityPhrase: string): boolean {
+  if (!isGeographicFeature(place)) {
+    return false;
+  }
+  const name = normalizePlaceText(place.name);
+  if (name === "downtown") {
+    return contextNameMatches(place, cityPhrase);
+  }
+  return name === `downtown ${cityPhrase}` || name === cityPhrase;
+}
+
+function isOrdinaryNamedHit(queryText: string, place: Place): boolean {
+  const phrase = normalizePlaceText(placePhrase(queryText));
+  const name = normalizePlaceText(place.name);
+  if (!hasPhrase(name, phrase)) {
+    return false;
+  }
+  if (place.featureType === "street" || place.featureType === "address") {
+    return name === phrase;
+  }
+  if (name === phrase) {
+    return true;
+  }
+  if (!place.featureType) {
+    return true;
+  }
+  return EXTRA_WORD_FEATURE_TYPES.has(place.featureType);
+}
+
+function clusterDowntownCandidates(
+  candidates: Place[],
+  proximity: Coordinates | undefined,
+): Place[] | undefined {
+  if (!tiedAreDistant(candidates)) {
+    return candidates;
+  }
+  if (!proximity) {
+    return undefined;
+  }
+  const nearest = nearestPlace(candidates, proximity);
+  return candidates.filter(
+    (place) => distanceKm(nearest, place) <= DISTANT_TIE_KM,
+  );
+}
+
+function preferExplicitDowntown(queryText: string, places: Place[]): Place[] {
+  const explicit = places.filter((place) =>
+    isExplicitDowntownHit(queryText, place),
+  );
+  return explicit.length > 0 ? explicit : places;
+}
+
+function isExplicitDowntownHit(queryText: string, place: Place): boolean {
+  const name = normalizePlaceText(place.name);
+  if (name === "downtown") {
+    return true;
+  }
+  const cityPhrase = downtownCityPhrase(queryText);
+  return Boolean(cityPhrase && name === `downtown ${cityPhrase}`);
+}
+
+function nearestPlace(places: Place[], proximity: Coordinates): Place {
+  let nearest = places[0]!;
+  let nearestDistance = distanceKm(proximity, nearest);
+  for (const place of places.slice(1)) {
+    const distance = distanceKm(proximity, place);
+    if (distance < nearestDistance) {
+      nearest = place;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 function scorePlace(queryText: string, place: Place): number {

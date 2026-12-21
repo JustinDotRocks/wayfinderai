@@ -28,6 +28,15 @@ const newYorkContext = {
   countryCode: "US",
 };
 
+const conceptionBaySouthContext = {
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "Conception Bay South",
+};
+
 const signalHillNl: Place = {
   name: "Signal Hill",
   longitude: -52.6814,
@@ -65,7 +74,94 @@ const downtownStJohnsNl: Place = {
   longitude: -52.7126,
   latitude: 47.5615,
   fullAddress: "St. John's, Newfoundland and Labrador, Canada",
+  featureType: "place",
   ...newfoundlandContext,
+};
+
+const downtownNeighborhoodNl: Place = {
+  name: "Downtown",
+  longitude: -52.712,
+  latitude: 47.561,
+  featureType: "neighborhood",
+  ...newfoundlandContext,
+};
+
+const downtownNamedCityNl: Place = {
+  name: "Downtown St. John's",
+  longitude: -52.711,
+  latitude: 47.562,
+  featureType: "neighborhood",
+  ...newfoundlandContext,
+};
+
+const downtownPoi: Place = {
+  name: "Downtown",
+  longitude: -52.71,
+  latitude: 47.56,
+  featureType: "poi",
+  ...newfoundlandContext,
+};
+
+const downtownStreet: Place = {
+  name: "Downtown",
+  longitude: -52.709,
+  latitude: 47.559,
+  featureType: "street",
+  ...newfoundlandContext,
+};
+
+const saintJohnsStreet: Place = {
+  name: "Saint Johns Street",
+  longitude: -52.7,
+  latitude: 47.55,
+  featureType: "street",
+  ...newfoundlandContext,
+};
+
+const stJohnsAirport: Place = {
+  name: "St. John's Airport",
+  longitude: -52.7519,
+  latitude: 47.6186,
+  featureType: "poi",
+  ...newfoundlandContext,
+};
+
+const signalHillPoi: Place = {
+  ...signalHillNl,
+  featureType: "poi",
+};
+
+const distantDowntown: Place = {
+  name: "Downtown",
+  longitude: -84.55,
+  latitude: 43.0,
+  featureType: "neighborhood",
+  regionName: "Michigan",
+  regionCode: "MI",
+  regionCodeFull: "US-MI",
+  countryName: "United States",
+  countryCode: "US",
+  placeName: "St. Johns",
+};
+
+const manuelsRiverPoi: Place = {
+  name: "Manuels River Hibernia Interpretation Centre",
+  longitude: -52.948,
+  latitude: 47.527,
+  featureType: "poi",
+  ...conceptionBaySouthContext,
+};
+
+const riversideAvenue: Place = {
+  name: "Riverside Avenue",
+  longitude: -66.06,
+  latitude: 45.96,
+  featureType: "street",
+  regionName: "New Brunswick",
+  regionCode: "NB",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "Conception Bay South",
 };
 
 const canadaCountryOnly: Place = {
@@ -173,10 +269,8 @@ describe("choosePlace", () => {
     expect(choosePlace("Saint Johns, NL", candidates)).toEqual(downtownStJohnsNl);
   });
 
-  it("does not require Ontario for museum on Water Street", () => {
-    expect(choosePlace("museum on Water Street", [museumWaterStreet])).toEqual(
-      museumWaterStreet,
-    );
+  it("rejects The Rooms for museum on Water Street", () => {
+    expect(choosePlace("museum on Water Street", [museumWaterStreet])).toBeUndefined();
   });
 
   it("drops a candidate with missing context when a required qualifier is present", () => {
@@ -197,5 +291,139 @@ describe("choosePlace", () => {
       fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
     };
     expect(choosePlace("Signal Hill, NL", [addressOnly])).toBeUndefined();
+  });
+
+  it("matches a longer Manuels River POI and rejects Riverside Avenue", () => {
+    expect(
+      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
+        riversideAvenue,
+        manuelsRiverPoi,
+      ]),
+    ).toEqual(manuelsRiverPoi);
+    expect(
+      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
+        riversideAvenue,
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("matches a geographic Downtown result for a bare downtown query", () => {
+    expect(choosePlace("downtown", [downtownNeighborhoodNl])).toEqual(
+      downtownNeighborhoodNl,
+    );
+    expect(choosePlace("downtown, Newfoundland", [downtownNeighborhoodNl])).toEqual(
+      downtownNeighborhoodNl,
+    );
+  });
+
+  it("does not match a POI or street named Downtown for a bare downtown query", () => {
+    expect(choosePlace("downtown", [downtownPoi])).toBeUndefined();
+    expect(choosePlace("downtown", [downtownStreet])).toBeUndefined();
+  });
+
+  it("does not match Saint Johns Street for downtown St. John's", () => {
+    expect(choosePlace("downtown St. John's", [saintJohnsStreet])).toBeUndefined();
+  });
+
+  it("matches a geographic downtown neighborhood, Downtown St. John's, or the city", () => {
+    expect(choosePlace("downtown St. John's", [downtownNeighborhoodNl])).toEqual(
+      downtownNeighborhoodNl,
+    );
+    expect(choosePlace("downtown St. John's", [downtownNamedCityNl])).toEqual(
+      downtownNamedCityNl,
+    );
+    expect(choosePlace("downtown St. John's", [downtownStJohnsNl])).toEqual(
+      downtownStJohnsNl,
+    );
+  });
+
+  it("rejects St. John's Airport for downtown St. John's", () => {
+    expect(choosePlace("downtown St. John's", [stJohnsAirport])).toBeUndefined();
+    expect(
+      choosePlace("downtown St. John's", [stJohnsAirport, downtownNeighborhoodNl]),
+    ).toEqual(downtownNeighborhoodNl);
+  });
+
+  it("does not choose Signal Hill for downtown St. John's", () => {
+    expect(choosePlace("downtown St. John's", [signalHillPoi])).toBeUndefined();
+    expect(
+      choosePlace("downtown St. John's", [signalHillPoi, downtownStJohnsNl]),
+    ).toEqual(downtownStJohnsNl);
+  });
+
+  it("still resolves a Signal Hill query to Signal Hill", () => {
+    expect(choosePlace("Signal Hill", [signalHillPoi])).toEqual(signalHillPoi);
+  });
+
+  it("prefers a downtown neighborhood over a generic city in the same area", () => {
+    expect(
+      choosePlace(
+        "downtown St. John's",
+        [downtownStJohnsNl, downtownNeighborhoodNl],
+        stJohnsProximity,
+      ),
+    ).toEqual(downtownNeighborhoodNl);
+    expect(
+      choosePlace("downtown St. John's", [
+        downtownNeighborhoodNl,
+        downtownStJohnsNl,
+      ]),
+    ).toEqual(downtownNeighborhoodNl);
+  });
+
+  it("chooses a nearby generic city over a distant downtown when proximity is at the city", () => {
+    expect(
+      choosePlace(
+        "downtown St. John's",
+        [distantDowntown, downtownStJohnsNl],
+        stJohnsProximity,
+      ),
+    ).toEqual(downtownStJohnsNl);
+  });
+
+  it("does not resolve a nearby city and a distant downtown without proximity", () => {
+    expect(
+      choosePlace("downtown St. John's", [distantDowntown, downtownStJohnsNl]),
+    ).toBeUndefined();
+  });
+
+  it("does not resolve geographically distant downtown candidates without proximity", () => {
+    expect(
+      choosePlace("downtown St. John's", [
+        distantDowntown,
+        downtownNeighborhoodNl,
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("matches a comma region segment from districtName", () => {
+    const districtOnly: Place = {
+      name: "Manuels River Hibernia Interpretation Centre",
+      longitude: -52.948,
+      latitude: 47.527,
+      featureType: "poi",
+      districtName: "Conception Bay South",
+      regionName: "Newfoundland and Labrador",
+    };
+    expect(
+      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
+        districtOnly,
+      ]),
+    ).toEqual(districtOnly);
+  });
+
+  it("does not match region words from place_formatted stored as fullAddress", () => {
+    const formattedOnly: Place = {
+      name: "Manuels River Hibernia Interpretation Centre",
+      longitude: -52.948,
+      latitude: 47.527,
+      featureType: "poi",
+      fullAddress: "Conception Bay South, Newfoundland and Labrador, Canada",
+    };
+    expect(
+      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
+        formattedOnly,
+      ]),
+    ).toBeUndefined();
   });
 });

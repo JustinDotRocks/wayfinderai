@@ -65,20 +65,19 @@ export function createMapboxAdapter(
     async geocodePlace(
       query: string,
       proximity?: Coordinates,
-      country?: string,
     ): Promise<Place[]> {
       requireQuery(query);
       const params: Record<string, string> = {
         q: query,
         limit: "5",
+        auto_complete: "false",
       };
       if (proximity) {
         params.proximity = `${proximity.longitude},${proximity.latitude}`;
+      } else {
+        params.near = namedLookupNear(query);
       }
-      if (country) {
-        params.country = country;
-      }
-      const payload = await requestJson("/search/geocode/v6/forward", params);
+      const payload = await requestJson("/search/searchbox/v1/forward", params);
       return mapFeaturesToPlaces(payload);
     },
 
@@ -123,6 +122,14 @@ function requireQuery(query: string): void {
   if (query.trim() === "") {
     throw new MapboxAdapterError("invalid_input", "Query must not be empty");
   }
+}
+
+function namedLookupNear(query: string): string {
+  const commaIndex = query.indexOf(",");
+  if (commaIndex === -1) {
+    return query;
+  }
+  return query.slice(commaIndex + 1).trim();
 }
 
 function isAbortOrTimeout(error: unknown): boolean {
@@ -212,6 +219,7 @@ function assignContextFields(
     "neighborhoodName",
     contextField(context.neighborhood, "name"),
   );
+  assignOptional(place, "districtName", contextField(context.district, "name"));
 }
 
 function contextField(value: unknown, key: string): string | undefined {
@@ -231,7 +239,8 @@ function assignOptional(
     | "countryCode"
     | "placeName"
     | "localityName"
-    | "neighborhoodName",
+    | "neighborhoodName"
+    | "districtName",
   value: string | undefined,
 ): void {
   if (value) {

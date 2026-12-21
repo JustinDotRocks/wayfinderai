@@ -73,10 +73,11 @@ const saintJohnsPlaceNy: Place = {
   countryCode: "US",
 };
 
-const stJohnsNl: Place = {
-  name: "St. John's",
-  longitude: -52.7126,
-  latitude: 47.5615,
+const downtownNeighborhoodNl: Place = {
+  name: "Downtown",
+  longitude: -52.712,
+  latitude: 47.561,
+  featureType: "neighborhood",
   regionName: "Newfoundland and Labrador",
   regionCode: "NL",
   countryName: "Canada",
@@ -563,18 +564,12 @@ describe("tool registry", () => {
     expect(adapter.computeRoute).not.toHaveBeenCalled();
   });
 
-  it("retries a downtown coordinate fallback with locality country and caches the original query", async () => {
+  it("resolves a downtown coordinate fallback from one named lookup and caches the original query", async () => {
     const adapter = createMockAdapter({
-      geocodePlace: vi.fn(async (query: string, _proximity, country) => {
+      geocodePlace: vi.fn(async (query: string) => {
         const key = query.trim().toLowerCase();
-        if (key === "downtown st. john's, nl" && !country) {
-          return [saintJohnsPlaceNy];
-        }
-        if (key === "st. john's, nl") {
-          return [stJohnsNl];
-        }
-        if (key === "downtown st. john's, nl" && country === "CA") {
-          return [stJohnsNl];
+        if (key === "downtown st. john's, nl") {
+          return [saintJohnsPlaceNy, downtownNeighborhoodNl];
         }
         return [signalHillNl];
       }),
@@ -594,13 +589,17 @@ describe("tool registry", () => {
     ).resolves.toBe(route);
 
     expect(placeCache["downtown st. john's, nl"]).toEqual({
-      longitude: stJohnsNl.longitude,
-      latitude: stJohnsNl.latitude,
+      longitude: downtownNeighborhoodNl.longitude,
+      latitude: downtownNeighborhoodNl.latitude,
     });
-    expect(adapter.geocodePlace).toHaveBeenCalledWith(
+    expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      1,
       "downtown St. John's, NL",
-      { longitude: stJohnsNl.longitude, latitude: stJohnsNl.latitude },
-      "CA",
+    );
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      2,
+      "Signal Hill, St. John's, NL",
     );
 
     vi.mocked(adapter.geocodePlace).mockClear();

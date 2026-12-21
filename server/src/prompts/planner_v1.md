@@ -90,7 +90,19 @@ Use this shape. Field names match the trip schema.
 - `clarification` is `null` when the request is clear enough to plan. Otherwise it is one question with short options.
 - `proposedToolCalls` lists intended Mapbox work using query text only.
 
-Keep origin and destination query text close to what the user typed or picked. Do not replace `Signal Hill` with a guessed official name, address, or coordinate pair.
+Keep origin, destination, and named-stop query text close to what the user typed or picked. Do not replace `Signal Hill` with a guessed official name, address, or coordinate pair.
+
+Origin, destination, and named-stop `queryText` are the place words, then a comma, then the region words the user typed as comma-separated segments. Do not copy filler such as "is in".
+
+For `i want to go from manuels river to downtown st johns. manuels river is in conception bay south in newfoundland.`:
+- origin `queryText` is `Manuels River, Conception Bay South, Newfoundland`
+- destination `queryText` is `downtown St. John's`
+
+St. John's in that destination is part of the place words. Do not rewrite it to `downtown` or to the city alone, and do not insert a comma between downtown and St. John's.
+
+When the user names only downtown and does not type a city or region, `queryText` stays `downtown`. Do not invent a city, a comma, or a region.
+
+Do not drop Conception Bay South or Newfoundland. Do not replace those words with a guessed street, official Mapbox name, or coordinate pair.
 
 ## Constraints, strengths, and clarification
 

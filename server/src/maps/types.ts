@@ -13,6 +13,7 @@ export type Place = {
   placeName?: string;
   localityName?: string;
   neighborhoodName?: string;
+  districtName?: string;
   featureType?: string;
 };
 
@@ -39,11 +40,7 @@ export class MapboxAdapterError extends Error {
 }
 
 export interface MapboxAdapter {
-  geocodePlace(
-    query: string,
-    proximity?: Coordinates,
-    country?: string,
-  ): Promise<Place[]>;
+  geocodePlace(query: string, proximity?: Coordinates): Promise<Place[]>;
   searchNearbyPlaces(input: {
     query: string;
     longitude: number;
