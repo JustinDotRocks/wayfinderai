@@ -286,6 +286,48 @@ describe("tool registry", () => {
     });
   });
 
+  it("routes with already resolved places and does not geocode those queries", async () => {
+    const adapter = createMockAdapter({
+      geocodePlace: vi.fn(async () => [signalHill]),
+      computeRoute: vi.fn(async () => route),
+    });
+    const registry = createToolRegistry(adapter);
+    const groceryFix = {
+      longitude: grocery.longitude,
+      latitude: grocery.latitude,
+    };
+
+    await expect(
+      registry.run(
+        "computeRoute",
+        {
+          queryTexts: [
+            "downtown",
+            "a grocery store near Harbourview Hotel",
+            "Signal Hill",
+          ],
+        },
+        {
+          resolvedPlaces: {
+            downtown: { longitude: -52.71, latitude: 47.56 },
+            "a grocery store near Harbourview Hotel": groceryFix,
+            "Signal Hill": {
+              longitude: signalHill.longitude,
+              latitude: signalHill.latitude,
+            },
+          },
+        },
+      ),
+    ).resolves.toBe(route);
+
+    expect(adapter.geocodePlace).not.toHaveBeenCalled();
+    expect(adapter.computeRoute).toHaveBeenCalledWith([
+      { longitude: -52.71, latitude: 47.56 },
+      groceryFix,
+      { longitude: signalHill.longitude, latitude: signalHill.latitude },
+    ]);
+  });
+
   it("lets MapboxAdapterError propagate", async () => {
     const adapterError = new MapboxAdapterError(
       "mapbox_error",

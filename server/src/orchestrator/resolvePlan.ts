@@ -21,7 +21,11 @@ export type PlannedDraft = {
   route: Route;
 };
 
-type NearbyHit = { queryText: string; place: Place };
+type NearbyHit = {
+  queryText: string;
+  nearQueryText: string;
+  place: Place;
+};
 
 export async function resolvePlan(
   plan: TripPlan,
@@ -32,9 +36,14 @@ export async function resolvePlan(
   const context = currentLocation ? { currentLocation } : undefined;
   const geocoded = new Map<string, Place>();
   const nearby: NearbyHit[] = [];
-  let route: Route | undefined;
+  let proposedRoute = false;
 
   for (const call of plan.proposedToolCalls) {
+    if (call.name === "computeRoute") {
+      proposedRoute = true;
+      continue;
+    }
+
     let result: unknown;
     try {
       result = await registry.run(call.name, call.arguments, context);
@@ -44,36 +53,79 @@ export async function resolvePlan(
 
     if (call.name === "geocodePlace") {
       geocoded.set(normalize(call.arguments.queryText), requirePlace(result));
-    } else if (call.name === "searchNearbyPlaces") {
+    } else {
       nearby.push({
         queryText: call.arguments.queryText,
+        nearQueryText: call.arguments.nearQueryText,
         place: requirePlace(result),
       });
-    } else {
-      route = requireRoute(result);
     }
   }
 
-  if (!route) {
+  if (!proposedRoute) {
     throw new OrchestratorError(
       "missing_route",
       "The plan did not include a route",
     );
   }
 
-  const resolve = (queryText: string) =>
-    resolveNamedPlace(queryText, geocoded, nearby, currentLocation);
+  const origin = resolveNamedPlace(
+    plan.origin.queryText,
+    geocoded,
+    nearby,
+    currentLocation,
+    false,
+  );
+  const destination = resolveNamedPlace(
+    plan.destination.queryText,
+    geocoded,
+    nearby,
+    currentLocation,
+    false,
+  );
+  const stops = plan.stops.map((stop) => ({
+    ...resolveNamedPlace(
+      stop.queryText,
+      geocoded,
+      nearby,
+      currentLocation,
+      true,
+    ),
+    kind: "waypoint" as const,
+  }));
+
+  const resolvedPlaces: Record<string, Coordinates> = {};
+  for (const place of [origin, ...stops, destination]) {
+    resolvedPlaces[place.queryText] = {
+      longitude: place.longitude,
+      latitude: place.latitude,
+    };
+  }
+
+  let routeResult: unknown;
+  try {
+    routeResult = await registry.run(
+      "computeRoute",
+      {
+        queryTexts: [
+          origin.queryText,
+          ...stops.map((stop) => stop.queryText),
+          destination.queryText,
+        ],
+      },
+      { ...context, resolvedPlaces },
+    );
+  } catch {
+    throw new OrchestratorError("tool_failed", "A map tool failed");
+  }
 
   return {
     status: "planned",
     objective: plan.objective,
-    origin: resolve(plan.origin.queryText),
-    destination: resolve(plan.destination.queryText),
-    stops: plan.stops.map((stop) => ({
-      ...resolve(stop.queryText),
-      kind: "waypoint",
-    })),
-    route,
+    origin,
+    destination,
+    stops,
+    route: requireRoute(routeResult),
   };
 }
 
@@ -82,6 +134,7 @@ function resolveNamedPlace(
   geocoded: Map<string, Place>,
   nearby: NearbyHit[],
   currentLocation: Coordinates | undefined,
+  preferNearby: boolean,
 ): ResolvedPlace {
   if (normalize(queryText) === "current location") {
     if (!currentLocation) throw unresolvedPlace();
@@ -92,7 +145,7 @@ function resolveNamedPlace(
     };
   }
 
-  const place = lookupPlace(queryText, geocoded, nearby);
+  const place = lookupPlace(queryText, geocoded, nearby, preferNearby);
   if (!place) throw unresolvedPlace();
   return {
     queryText,
@@ -106,19 +159,33 @@ function lookupPlace(
   queryText: string,
   geocoded: Map<string, Place>,
   nearby: NearbyHit[],
+  preferNearby: boolean,
 ): Place | undefined {
+  const nearbyMatch = matchNearbyPlace(queryText, nearby);
+  if (nearbyMatch === "ambiguous") {
+    return undefined;
+  }
+
+  const geocodedPlace = geocoded.get(normalize(queryText));
+  if (preferNearby) {
+    return nearbyMatch ?? geocodedPlace;
+  }
+  return geocodedPlace ?? nearbyMatch;
+}
+
+function matchNearbyPlace(
+  queryText: string,
+  nearby: NearbyHit[],
+): Place | "ambiguous" | undefined {
   const key = normalize(queryText);
-  const geocodedPlace = geocoded.get(key);
-  if (geocodedPlace) return geocodedPlace;
-
-  const exact = nearby.filter((hit) => normalize(hit.queryText) === key);
-  if (exact.length === 1) return exact[0]?.place;
-  if (exact.length > 1) return undefined;
-
-  const contained = nearby.filter((hit) =>
-    key.includes(normalize(hit.queryText)),
-  );
-  return contained.length === 1 ? contained[0]?.place : undefined;
+  const matches = nearby.filter((hit) => {
+    const pair = `${normalize(hit.queryText)} near ${normalize(hit.nearQueryText)}`;
+    return normalize(hit.queryText) === key || pair === key;
+  });
+  if (matches.length > 1) {
+    return "ambiguous";
+  }
+  return matches[0]?.place;
 }
 
 function requirePlace(result: unknown): Place {

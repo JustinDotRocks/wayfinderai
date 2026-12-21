@@ -3,16 +3,16 @@ import { z } from "zod";
 import type { MapboxAdapter } from "../maps/index.js";
 import type { ModelAdapter } from "../models/index.js";
 import { OrchestratorError } from "../orchestrator/errors.js";
+import {
+  STARTING_ADDRESS_MAX_LENGTH,
+  TRIP_REQUEST_MAX_LENGTH,
+} from "../orchestrator/limits.js";
 import { resolvePlan } from "../orchestrator/resolvePlan.js";
 
 export type PlanRouteDeps = {
   modelAdapter?: ModelAdapter;
   mapboxAdapter?: MapboxAdapter;
 };
-
-// Same caps WF-26 applies in planTrip.
-const TRIP_REQUEST_MAX_LENGTH = 2000;
-const STARTING_ADDRESS_MAX_LENGTH = 500;
 
 const currentLocationSchema = z.strictObject({
   latitude: z.number().finite().gte(-90).lte(90),

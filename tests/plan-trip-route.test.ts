@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MapboxAdapter, Place, Route } from "../server/src/maps/index.ts";
 import type { ModelAdapter } from "../server/src/models/index.ts";
 import type { createApp as CreateApp } from "../server/src/app.ts";
@@ -28,6 +28,18 @@ const grocery: Place = {
   name: "Grocery",
   longitude: -52.712,
   latitude: 47.561,
+};
+
+const otherGrocery: Place = {
+  name: "Other Grocery",
+  longitude: -52.72,
+  latitude: 47.55,
+};
+
+const hillPlace: Place = {
+  name: "Hill O Beans",
+  longitude: -52.7,
+  latitude: 47.57,
 };
 
 const route: Route = {
@@ -102,6 +114,53 @@ function completePlan(): TripPlan {
             "a grocery store near Harbourview Hotel",
             "Signal Hill",
           ],
+        },
+      },
+    ],
+  });
+}
+
+function currentLocationPlan(): TripPlan {
+  return parseTripPlan({
+    objective: "fastest",
+    origin: { queryText: "current location", category: null },
+    destination: { queryText: "Signal Hill", category: "landmark" },
+    stops: [],
+    constraints: [],
+    clarification: null,
+    proposedToolCalls: [
+      { name: "geocodePlace", arguments: { queryText: "Signal Hill" } },
+      {
+        name: "computeRoute",
+        arguments: {
+          queryTexts: ["current location", "Signal Hill"],
+        },
+      },
+    ],
+  });
+}
+
+function hillNearbyPlan(): TripPlan {
+  return parseTripPlan({
+    objective: "fastest",
+    origin: { queryText: "downtown", category: null },
+    destination: { queryText: "Signal Hill", category: "landmark" },
+    stops: [],
+    constraints: [],
+    clarification: null,
+    proposedToolCalls: [
+      { name: "geocodePlace", arguments: { queryText: "downtown" } },
+      {
+        name: "searchNearbyPlaces",
+        arguments: {
+          queryText: "Hill",
+          nearQueryText: "downtown",
+        },
+      },
+      {
+        name: "computeRoute",
+        arguments: {
+          queryTexts: ["downtown", "Signal Hill"],
         },
       },
     ],
@@ -192,6 +251,18 @@ describe("POST /api/trips/plan", () => {
     }
 
     baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  beforeEach(() => {
+    const fresh = createMockMapbox();
+    vi.mocked(mapboxAdapter.geocodePlace).mockReset();
+    vi.mocked(mapboxAdapter.searchNearbyPlaces).mockReset();
+    vi.mocked(mapboxAdapter.computeRoute).mockReset();
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(fresh.geocodePlace);
+    vi.mocked(mapboxAdapter.searchNearbyPlaces).mockImplementation(
+      fresh.searchNearbyPlaces,
+    );
+    vi.mocked(mapboxAdapter.computeRoute).mockImplementation(fresh.computeRoute);
   });
 
   afterAll(async () => {
@@ -422,6 +493,206 @@ describe("POST /api/trips/plan", () => {
     expect(response.status).toBe(400);
     expect(body).toEqual({ error: "Invalid plan request" });
     expect(modelAdapter.complete).not.toHaveBeenCalled();
+  });
+
+  it("does not resolve Signal Hill from a nearby Hill search", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(hillNearbyPlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      if (query.trim().toLowerCase() === "downtown") return [downtown];
+      return [];
+    });
+    vi.mocked(mapboxAdapter.searchNearbyPlaces).mockImplementation(async () => [
+      hillPlace,
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from downtown to Signal Hill",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(502);
+    expect(body).toEqual({ error: "Plan request failed" });
+    expect(body).not.toHaveProperty("destination");
+    expect(JSON.stringify(body)).not.toContain("Hill O Beans");
+  });
+
+  it("routes the grocery stop from the nearby result when geocoding the stop text fails", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "downtown") return [downtown];
+      if (key === "signal hill") return [signalHill];
+      if (key === "harbourview hotel") {
+        return [
+          {
+            name: "Harbourview Hotel",
+            longitude: -52.7081,
+            latitude: 47.5615,
+          },
+        ];
+      }
+      return [];
+    });
+    vi.mocked(mapboxAdapter.searchNearbyPlaces).mockImplementation(async () => [
+      grocery,
+    ]);
+    vi.mocked(mapboxAdapter.computeRoute).mockClear();
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel.",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as {
+      stops: Array<{ name: string; longitude: number; latitude: number }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.stops).toEqual([
+      {
+        queryText: "a grocery store near Harbourview Hotel",
+        name: grocery.name,
+        longitude: grocery.longitude,
+        latitude: grocery.latitude,
+        kind: "waypoint",
+      },
+    ]);
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledWith([
+      { longitude: downtown.longitude, latitude: downtown.latitude },
+      { longitude: grocery.longitude, latitude: grocery.latitude },
+      { longitude: signalHill.longitude, latitude: signalHill.latitude },
+    ]);
+    expect(mapboxAdapter.geocodePlace).not.toHaveBeenCalledWith(
+      "a grocery store near Harbourview Hotel",
+    );
+  });
+
+  it("keeps the nearby grocery when geocoding the stop text returns a different place", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "downtown") return [downtown];
+      if (key === "signal hill") return [signalHill];
+      if (key === "harbourview hotel") {
+        return [
+          {
+            name: "Harbourview Hotel",
+            longitude: -52.7081,
+            latitude: 47.5615,
+          },
+        ];
+      }
+      if (key === "a grocery store near harbourview hotel") {
+        return [otherGrocery];
+      }
+      return [];
+    });
+    vi.mocked(mapboxAdapter.searchNearbyPlaces).mockImplementation(async () => [
+      grocery,
+    ]);
+    vi.mocked(mapboxAdapter.computeRoute).mockClear();
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel.",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as {
+      stops: Array<{ name: string; longitude: number; latitude: number }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.stops[0]).toMatchObject({
+      name: grocery.name,
+      longitude: grocery.longitude,
+      latitude: grocery.latitude,
+    });
+    expect(body.stops[0]?.name).not.toBe(otherGrocery.name);
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledWith([
+      { longitude: downtown.longitude, latitude: downtown.latitude },
+      { longitude: grocery.longitude, latitude: grocery.latitude },
+      { longitude: signalHill.longitude, latitude: signalHill.latitude },
+    ]);
+  });
+
+  it("uses the granted GPS fix for a current location origin", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(currentLocationPlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      if (query.trim().toLowerCase() === "signal hill") return [signalHill];
+      return [];
+    });
+    vi.mocked(mapboxAdapter.computeRoute).mockClear();
+    vi.mocked(mapboxAdapter.geocodePlace).mockClear();
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as {
+      origin: {
+        queryText: string;
+        name: string;
+        longitude: number;
+        latitude: number;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.origin).toEqual({
+      queryText: "current location",
+      name: "Current location",
+      longitude: gpsFix.longitude,
+      latitude: gpsFix.latitude,
+    });
+    expect(mapboxAdapter.geocodePlace).not.toHaveBeenCalledWith(
+      "current location",
+    );
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledWith([
+      { longitude: gpsFix.longitude, latitude: gpsFix.latitude },
+      { longitude: signalHill.longitude, latitude: signalHill.latitude },
+    ]);
   });
 
   it("rejects location on without a GPS fix", async () => {
