@@ -31,6 +31,7 @@ export async function resolvePlan(
   plan: TripPlan,
   adapter: MapboxAdapter,
   currentLocation?: Coordinates,
+  executedToolCalls: TripPlan["proposedToolCalls"] = [],
 ): Promise<PlannedDraft> {
   const registry = createToolRegistry(adapter);
   const context = currentLocation ? { currentLocation } : undefined;
@@ -44,6 +45,7 @@ export async function resolvePlan(
       continue;
     }
 
+    executedToolCalls.push(call);
     let result: unknown;
     try {
       result = await registry.run(call.name, call.arguments, context);
@@ -102,17 +104,23 @@ export async function resolvePlan(
     };
   }
 
+  const routeCall = {
+    name: "computeRoute" as const,
+    arguments: {
+      queryTexts: [
+        origin.queryText,
+        ...stops.map((stop) => stop.queryText),
+        destination.queryText,
+      ],
+    },
+  };
+  executedToolCalls.push(routeCall);
+
   let routeResult: unknown;
   try {
     routeResult = await registry.run(
-      "computeRoute",
-      {
-        queryTexts: [
-          origin.queryText,
-          ...stops.map((stop) => stop.queryText),
-          destination.queryText,
-        ],
-      },
+      routeCall.name,
+      routeCall.arguments,
       { ...context, resolvedPlaces },
     );
   } catch {

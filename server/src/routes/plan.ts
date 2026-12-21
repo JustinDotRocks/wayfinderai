@@ -69,7 +69,7 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
     }
 
     const startedAt = Date.now();
-    let toolCalls: TripPlan["proposedToolCalls"] = [];
+    const toolCalls: TripPlan["proposedToolCalls"] = [];
 
     try {
       const { planTrip } = await import("../orchestrator/planTrip.js");
@@ -99,7 +99,6 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         return;
       }
 
-      toolCalls = result.plan.proposedToolCalls;
       const currentLocation = parsed.data.locationOn
         ? {
             longitude: parsed.data.currentLocation.longitude,
@@ -110,18 +109,23 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         result.plan,
         await getMapboxAdapter(deps),
         currentLocation,
+        toolCalls,
       );
       const tripId = await saveDraftTrip({
         sessionId: req.sessionId,
         originalRequest: parsed.data.tripRequest,
         plan: result.plan,
       });
-      await logLivePlan({
-        startedAt,
-        toolCalls,
-        outcome: "planned",
-        tripId,
-      });
+      try {
+        await logLivePlan({
+          startedAt,
+          toolCalls,
+          outcome: "planned",
+          tripId,
+        });
+      } catch {
+        // Return the saved draft even if evaluation logging fails.
+      }
       res.status(200).json({ ...draft, tripId });
     } catch (error) {
       try {

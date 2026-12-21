@@ -202,7 +202,6 @@ describe("save draft trip from a plan", () => {
   let modelAdapter: ReturnType<typeof createMockModel>;
   let mapboxAdapter: MapboxAdapter;
   const createdSessionIds: string[] = [];
-  const createdEvaluationIds: string[] = [];
 
   beforeAll(async () => {
     loadLocalEnv();
@@ -228,12 +227,10 @@ describe("save draft trip from a plan", () => {
   });
 
   afterAll(async () => {
-    if (createdEvaluationIds.length > 0) {
-      await prisma.evaluationEvent.deleteMany({
-        where: { id: { in: createdEvaluationIds } },
-      });
-    }
     if (createdSessionIds.length > 0) {
+      await prisma.evaluationEvent.deleteMany({
+        where: { trip: { sessionId: { in: createdSessionIds } } },
+      });
       await prisma.session.deleteMany({
         where: { id: { in: createdSessionIds } },
       });
@@ -255,18 +252,6 @@ describe("save draft trip from a plan", () => {
     const sessionId = sessionIdFromSetCookie(created.headers.get("set-cookie"));
     createdSessionIds.push(sessionId);
     return sessionId;
-  }
-
-  async function evaluationIds(): Promise<Set<string>> {
-    const rows = await prisma.evaluationEvent.findMany({ select: { id: true } });
-    return new Set(rows.map((row) => row.id));
-  }
-
-  async function newEvaluationRows(before: Set<string>) {
-    const rows = await prisma.evaluationEvent.findMany();
-    const created = rows.filter((row) => !before.has(row.id));
-    createdEvaluationIds.push(...created.map((row) => row.id));
-    return created;
   }
 
   async function postPlan(
@@ -292,7 +277,6 @@ describe("save draft trip from a plan", () => {
       JSON.stringify(completePlan()),
     );
     const sessionId = await createSession();
-    const before = await evaluationIds();
 
     const response = await postPlan(sessionId, {
       tripRequest: CLEAR_REQUEST,
@@ -353,9 +337,7 @@ describe("save draft trip from a plan", () => {
     expect(trip.events[0]?.detailJson).toEqual({ status: "draft" });
     expect(containsPreciseLocation(trip.events[0]?.detailJson)).toBe(false);
 
-    const createdEval = (await newEvaluationRows(before)).filter(
-      (row) => row.tripId === tripId,
-    );
+    const createdEval = trip.evaluationEvents;
     expect(createdEval).toHaveLength(1);
     expect(createdEval[0]?.caseId).toBe("live-plan");
     expect(createdEval[0]?.outcome).toBe("planned");
@@ -399,7 +381,7 @@ describe("save draft trip from a plan", () => {
       JSON.stringify(clarificationPlan()),
     );
     const sessionId = await createSession();
-    const before = await evaluationIds();
+    const requestStartedAt = new Date();
 
     const response = await postPlan(sessionId, {
       tripRequest: "Take me to Signal Hill, and stop at the museum.",
@@ -434,12 +416,56 @@ describe("save draft trip from a plan", () => {
       await prisma.tripEvent.count({ where: { trip: { sessionId } } }),
     ).toBe(0);
 
-    const createdEval = (await newEvaluationRows(before)).filter(
-      (row) => row.tripId === null && row.outcome === "clarification",
-    );
+    const createdEval = await prisma.evaluationEvent.findMany({
+      where: {
+        tripId: null,
+        caseId: "live-plan",
+        outcome: "clarification",
+        createdAt: { gte: requestStartedAt },
+      },
+    });
     expect(createdEval.length).toBeGreaterThanOrEqual(1);
-    expect(createdEval[0]?.caseId).toBe("live-plan");
-    expect(createdEval[0]?.toolCallsJson).toEqual([]);
-    expect(containsPreciseLocation(createdEval[0])).toBe(false);
+    expect(
+      createdEval.every(
+        (row) =>
+          row.caseId === "live-plan" &&
+          JSON.stringify(row.toolCallsJson) === "[]" &&
+          !containsPreciseLocation(row),
+      ),
+    ).toBe(true);
+  });
+
+  it("returns the saved trip id when evaluation logging fails after a successful save", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    const sessionId = await createSession();
+    const createSpy = vi
+      .spyOn(prisma.evaluationEvent, "create")
+      .mockRejectedValueOnce(new Error("evaluation log failed"));
+
+    try {
+      const response = await postPlan(sessionId, {
+        tripRequest: CLEAR_REQUEST,
+        startingAddress: "Harbourview Hotel",
+        locationOn: true,
+        currentLocation: gpsFix,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe("planned");
+      expect(response.body.tripId).toEqual(expect.stringMatching(UUID_PATTERN));
+      const tripId = response.body.tripId as string;
+      const trip = await prisma.trip.findUnique({ where: { id: tripId } });
+      expect(trip?.sessionId).toBe(sessionId);
+      expect(trip?.status).toBe("draft");
+      expect(
+        await prisma.evaluationEvent.count({
+          where: { tripId, outcome: "error" },
+        }),
+      ).toBe(0);
+    } finally {
+      createSpy.mockRestore();
+    }
   });
 });
