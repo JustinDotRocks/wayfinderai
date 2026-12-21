@@ -20,6 +20,7 @@ const mapState = vi.hoisted(() => ({
   routeCoordinates: [] as Array<[number, number]>,
   setDataCalls: 0,
   addSourceCalls: 0,
+  styleLoaded: true,
 }))
 
 function coordinatesFromData(data: unknown): Array<[number, number]> {
@@ -43,6 +44,9 @@ function coordinatesFromData(data: unknown): Array<[number, number]> {
 
 vi.mock('mapbox-gl', () => {
   class Map {
+    loadFired = false
+    loadListeners: Array<() => void> = []
+
     constructor(options: { center: [number, number] }) {
       mapState.centers.push(options.center)
     }
@@ -53,15 +57,28 @@ vi.mock('mapbox-gl', () => {
     }
 
     on(event: string, callback: () => void) {
-      if (event === 'load') {
-        callback()
+      if (event !== 'load') {
+        return
       }
+      if (this.loadFired) {
+        this.loadListeners.push(callback)
+        return
+      }
+      this.loadFired = true
+      callback()
     }
 
-    off() {}
+    off(event: string, callback: () => void) {
+      if (event !== 'load') {
+        return
+      }
+      this.loadListeners = this.loadListeners.filter(
+        (listener) => listener !== callback,
+      )
+    }
 
     isStyleLoaded() {
-      return true
+      return mapState.styleLoaded
     }
 
     addSource(id: string, source: { data: unknown }) {
@@ -265,6 +282,7 @@ describe('Plan a trip route', () => {
     mapState.routeCoordinates = []
     mapState.setDataCalls = 0
     mapState.addSourceCalls = 0
+    mapState.styleLoaded = true
     fetchMock.mockReset()
     globalThis.fetch = fetchMock as unknown as typeof fetch
   })
@@ -430,7 +448,10 @@ describe('Plan a trip route', () => {
       expect(screen.getByText('North Pier')).toBeInTheDocument()
     })
 
-    expect(mapState.setDataCalls).toBeGreaterThan(0)
+    expect(mapState.sources.has('trip-route')).toBe(true)
+    expect(
+      mapState.setDataCalls > 0 || mapState.addSourceCalls >= 2,
+    ).toBe(true)
     expect(mapState.routeCoordinates).toEqual([
       [30.1, 12.2],
       [30.8, 12.9],
@@ -439,5 +460,85 @@ describe('Plan a trip route', () => {
       [30.1, 12.2],
       [30.8, 12.9],
     ])
+  })
+
+  it('replaces the route after style loading becomes false', async () => {
+    mockGeolocationDenied()
+    let resolveSecondPlan: ((value: unknown) => void) | undefined
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
+      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
+      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondPlan = resolve
+          }),
+      )
+
+    await renderAndWaitForLocation('off')
+    typeTripRequest('A walk with one stop')
+    clickPlan()
+    await screen.findByRole('list', { name: 'Draft stops' })
+    expect(mapState.sources.has('trip-route')).toBe(true)
+
+    mapState.styleLoaded = false
+    typeTripRequest('A different walk')
+    clickPlan()
+
+    await waitFor(() => {
+      expect(mapState.sources.has('trip-route')).toBe(false)
+      expect(mapState.layers.has('trip-route-line')).toBe(false)
+      expect(mapState.markers).toHaveLength(0)
+    })
+    expect(
+      screen.queryByRole('list', { name: 'Draft stops' }),
+    ).not.toBeInTheDocument()
+
+    resolveSecondPlan?.(jsonResponse(200, secondDraft))
+
+    await waitFor(() => {
+      expect(screen.getByText('North Pier')).toBeInTheDocument()
+    })
+    expect(mapState.sources.has('trip-route')).toBe(true)
+    expect(mapState.layers.has('trip-route-line')).toBe(true)
+    expect(mapState.routeCoordinates).toEqual([
+      [30.1, 12.2],
+      [30.8, 12.9],
+    ])
+    expect(mapState.markers.map((marker) => marker.lngLat)).toEqual([
+      [30.1, 12.2],
+      [30.8, 12.9],
+    ])
+  })
+
+  it('clears the route when a later response is not a usable plan', async () => {
+    mockGeolocationDenied()
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
+      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
+      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
+      .mockResolvedValueOnce(jsonResponse(200, clarificationBody))
+
+    await renderAndWaitForLocation('off')
+    typeTripRequest('A walk with one stop')
+    clickPlan()
+    await screen.findByRole('list', { name: 'Draft stops' })
+    expect(mapState.sources.has('trip-route')).toBe(true)
+    expect(mapState.layers.has('trip-route-line')).toBe(true)
+
+    mapState.styleLoaded = false
+    typeTripRequest('Something fun today')
+    clickPlan()
+
+    expect(
+      await screen.findByText('Which neighborhood should I start in?'),
+    ).toBeInTheDocument()
+    expect(mapState.sources.has('trip-route')).toBe(false)
+    expect(mapState.layers.has('trip-route-line')).toBe(false)
+    expect(mapState.markers).toHaveLength(0)
+    expect(
+      screen.queryByRole('list', { name: 'Draft stops' }),
+    ).not.toBeInTheDocument()
   })
 })

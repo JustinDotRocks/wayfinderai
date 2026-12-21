@@ -171,6 +171,7 @@ export function TripMap({
   const markerRef = useRef<mapboxgl.Marker | null>(null)
   const stopMarkerRef = useRef<mapboxgl.Marker[]>([])
   const routeShownRef = useRef(false)
+  const mapLoadedRef = useRef(false)
   const [mapEpoch, setMapEpoch] = useState(0)
   const token = import.meta.env.VITE_MAPBOX_PUBLIC_TOKEN
   const latitude = currentLocation?.latitude
@@ -189,13 +190,20 @@ export function TripMap({
       zoom: DEFAULT_ZOOM,
     })
     mapRef.current = map
+    mapLoadedRef.current = map.isStyleLoaded()
+    const markLoaded = () => {
+      mapLoadedRef.current = true
+    }
+    map.on('load', markLoaded)
     setMapEpoch((value) => value + 1)
 
     return () => {
+      map.off('load', markLoaded)
       removeStopMarkers(stopMarkerRef.current)
       markerRef.current?.remove()
       markerRef.current = null
       routeShownRef.current = false
+      mapLoadedRef.current = false
       removeRoute(map)
       map.remove()
       mapRef.current = null
@@ -237,7 +245,7 @@ export function TripMap({
 
     const applyRoute = () => {
       if (!routeGeometry || routeGeometry.length === 0) {
-        removeRouteLayer(map)
+        removeRoute(map)
         removeStopMarkers(stopMarkerRef.current)
         routeShownRef.current = false
         if (latitude === undefined || longitude === undefined) {
@@ -252,14 +260,18 @@ export function TripMap({
       routeShownRef.current = true
     }
 
-    if (map.isStyleLoaded()) {
+    if (map.isStyleLoaded() || mapLoadedRef.current) {
       applyRoute()
       return
     }
 
-    map.on('load', applyRoute)
+    const onLoad = () => {
+      mapLoadedRef.current = true
+      applyRoute()
+    }
+    map.on('load', onLoad)
     return () => {
-      map.off('load', applyRoute)
+      map.off('load', onLoad)
     }
   }, [routeGeometry, stopMarkers, latitude, longitude, token, mapEpoch])
 
