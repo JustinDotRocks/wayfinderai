@@ -355,11 +355,14 @@ describe("POST /api/trips/plan", () => {
         distanceMeters: 1200,
         durationSeconds: 180,
       },
+      tripId: expect.stringMatching(UUID_PATTERN),
     });
     expect(JSON.stringify(body)).not.toMatch(
       /OPENAI_API_KEY|MAPBOX_TOKEN|test-openai-key|test-mapbox-token/,
     );
-    expect(await sessionHistory(sessionId)).toEqual([]);
+    const history = await sessionHistory(sessionId);
+    expect(history).toHaveLength(1);
+    expect(history[0]?.id).toBe((body as { tripId: string }).tripId);
 
     const stopColumns = await prisma.$queryRaw<Array<{ column_name: string }>>`
       SELECT column_name
@@ -410,6 +413,7 @@ describe("POST /api/trips/plan", () => {
     expect(body).not.toHaveProperty("destination");
     expect(body).not.toHaveProperty("stops");
     expect(body).not.toHaveProperty("route");
+    expect(body).not.toHaveProperty("tripId");
     expect(mapboxAdapter.geocodePlace).not.toHaveBeenCalled();
     expect(mapboxAdapter.searchNearbyPlaces).not.toHaveBeenCalled();
     expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
