@@ -62,11 +62,19 @@ export function createMapboxAdapter(
   }
 
   return {
-    async geocodePlace(query: string): Promise<Place[]> {
+    async geocodePlace(
+      query: string,
+      proximity?: Coordinates,
+    ): Promise<Place[]> {
       requireQuery(query);
-      const payload = await requestJson("/search/geocode/v6/forward", {
+      const params: Record<string, string> = {
         q: query,
-      });
+        limit: "5",
+      };
+      if (proximity) {
+        params.proximity = `${proximity.longitude},${proximity.latitude}`;
+      }
+      const payload = await requestJson("/search/geocode/v6/forward", params);
       return mapFeaturesToPlaces(payload);
     },
 

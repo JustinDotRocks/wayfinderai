@@ -30,7 +30,7 @@ export class MapboxAdapterError extends Error {
 }
 
 export interface MapboxAdapter {
-  geocodePlace(query: string): Promise<Place[]>;
+  geocodePlace(query: string, proximity?: Coordinates): Promise<Place[]>;
   searchNearbyPlaces(input: {
     query: string;
     longitude: number;

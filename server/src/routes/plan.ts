@@ -114,6 +114,7 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         await getMapboxAdapter(deps),
         currentLocation,
         toolCalls,
+        parsed.data.startingAddress,
       );
       const tripId = await saveDraftTrip({
         sessionId: req.sessionId,
