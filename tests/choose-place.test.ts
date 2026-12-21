@@ -180,6 +180,84 @@ const museumWaterStreet: Place = {
   fullAddress: "9 Bonaventure Avenue, St. John's, Newfoundland and Labrador, Canada",
 };
 
+const newYorkCityProximity = { longitude: -74.006, latitude: 40.7128 };
+
+const downtownAlbanyNy: Place = {
+  name: "Downtown",
+  longitude: -73.7562,
+  latitude: 42.6526,
+  featureType: "neighborhood",
+  regionName: "New York",
+  regionCode: "NY",
+  regionCodeFull: "US-NY",
+  countryName: "United States",
+  countryCode: "US",
+  placeName: "Albany",
+};
+
+const downtownWhitePlainsNy: Place = {
+  name: "Downtown",
+  longitude: -73.7629,
+  latitude: 41.034,
+  featureType: "neighborhood",
+  regionName: "New York",
+  regionCode: "NY",
+  regionCodeFull: "US-NY",
+  countryName: "United States",
+  countryCode: "US",
+  placeName: "White Plains",
+};
+
+const newYorkCityPlace: Place = {
+  name: "New York",
+  longitude: -74.006,
+  latitude: 40.7128,
+  featureType: "place",
+  regionName: "New York",
+  regionCode: "NY",
+  regionCodeFull: "US-NY",
+  countryName: "United States",
+  countryCode: "US",
+  placeName: "New York",
+};
+
+const downtownNewYorkNeighborhood: Place = {
+  name: "Downtown",
+  longitude: -74.009,
+  latitude: 40.713,
+  featureType: "neighborhood",
+  regionName: "New York",
+  regionCode: "NY",
+  regionCodeFull: "US-NY",
+  countryName: "United States",
+  countryCode: "US",
+  placeName: "New York",
+};
+
+const dockStreetAddress: Place = {
+  name: "12 Dock Street",
+  longitude: -52.708,
+  latitude: 47.568,
+  featureType: "address",
+  ...newfoundlandContext,
+};
+
+const dockStreetAddressAbbr: Place = {
+  name: "12 Dock St",
+  longitude: -52.708,
+  latitude: 47.568,
+  featureType: "address",
+  ...newfoundlandContext,
+};
+
+const otherDockStreetAddress: Place = {
+  name: "14 Dock Street",
+  longitude: -52.707,
+  latitude: 47.568,
+  featureType: "address",
+  ...newfoundlandContext,
+};
+
 describe("choosePlace", () => {
   it("chooses Newfoundland Signal Hill when St. John's proximity is set", () => {
     expect(
@@ -424,6 +502,72 @@ describe("choosePlace", () => {
       choosePlace("Manuels River, Conception Bay South, Newfoundland", [
         formattedOnly,
       ]),
+    ).toBeUndefined();
+  });
+
+  it("does not match Downtown in Albany for downtown New York", () => {
+    expect(choosePlace("downtown New York", [downtownAlbanyNy])).toBeUndefined();
+  });
+
+  it("does not let Downtown in White Plains beat a valid New York City result", () => {
+    expect(
+      choosePlace(
+        "downtown New York",
+        [downtownWhitePlainsNy, newYorkCityPlace],
+        newYorkCityProximity,
+      ),
+    ).toEqual(newYorkCityPlace);
+  });
+
+  it("matches a Downtown neighborhood with matching city context", () => {
+    expect(
+      choosePlace("downtown New York", [downtownNewYorkNeighborhood]),
+    ).toEqual(downtownNewYorkNeighborhood);
+    expect(choosePlace("downtown St. John's", [downtownNeighborhoodNl])).toEqual(
+      downtownNeighborhoodNl,
+    );
+  });
+
+  it("matches abbreviated and expanded street suffixes in both directions", () => {
+    expect(
+      choosePlace("12 Dock St, St. John's, NL", [dockStreetAddress]),
+    ).toEqual(dockStreetAddress);
+    expect(
+      choosePlace("12 Dock Street, St. John's, NL", [dockStreetAddressAbbr]),
+    ).toEqual(dockStreetAddressAbbr);
+
+    const suffixPairs: Array<[string, string]> = [
+      ["Rd", "Road"],
+      ["Ave", "Avenue"],
+      ["Blvd", "Boulevard"],
+      ["Dr", "Drive"],
+      ["Ln", "Lane"],
+      ["Hwy", "Highway"],
+    ];
+    for (const [abbreviated, expanded] of suffixPairs) {
+      const expandedHit: Place = {
+        name: `12 Dock ${expanded}`,
+        longitude: -52.708,
+        latitude: 47.568,
+        featureType: "address",
+        ...newfoundlandContext,
+      };
+      const abbreviatedHit: Place = {
+        ...expandedHit,
+        name: `12 Dock ${abbreviated}`,
+      };
+      expect(
+        choosePlace(`12 Dock ${abbreviated}, St. John's, NL`, [expandedHit]),
+      ).toEqual(expandedHit);
+      expect(
+        choosePlace(`12 Dock ${expanded}, St. John's, NL`, [abbreviatedHit]),
+      ).toEqual(abbreviatedHit);
+    }
+  });
+
+  it("rejects a street address with a different house number", () => {
+    expect(
+      choosePlace("12 Dock St, St. John's, NL", [otherDockStreetAddress]),
     ).toBeUndefined();
   });
 });

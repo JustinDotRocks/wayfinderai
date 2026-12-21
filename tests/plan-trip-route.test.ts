@@ -1566,6 +1566,64 @@ describe("POST /api/trips/plan", () => {
     expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
   });
 
+  it("resolves a location-off plan from an abbreviated starting address", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    const dockStreet: Place = {
+      name: "12 Dock Street",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "address",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      regionCodeFull: "CA-NL",
+      countryName: "Canada",
+      countryCode: "CA",
+      placeName: "St. John's",
+    };
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "12 dock st, st. john's, nl") return [dockStreet];
+      if (key === "downtown") return [downtown];
+      if (key === "signal hill") return [signalHill];
+      if (key === "harbourview hotel") {
+        return [
+          {
+            name: "Harbourview Hotel",
+            longitude: -52.7081,
+            latitude: 47.5615,
+          },
+        ];
+      }
+      return [];
+    });
+    vi.mocked(mapboxAdapter.computeRoute).mockClear();
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel.",
+        startingAddress: "12 Dock St, St. John's, NL",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+    expect(vi.mocked(mapboxAdapter.geocodePlace).mock.calls[0]).toEqual([
+      "12 Dock St, St. John's, NL",
+    ]);
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledOnce();
+  });
+
   it("keeps the final computeRoute call on resolvedPlaces without re-geocoding", async () => {
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(completePlan()),

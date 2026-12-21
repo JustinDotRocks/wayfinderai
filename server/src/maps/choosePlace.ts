@@ -16,6 +16,22 @@ const EXTRA_WORD_FEATURE_TYPES = new Set([
   "locality",
   "neighborhood",
 ]);
+const STREET_SUFFIXES: Record<string, string> = {
+  st: "street",
+  street: "street",
+  rd: "road",
+  road: "road",
+  ave: "avenue",
+  avenue: "avenue",
+  blvd: "boulevard",
+  boulevard: "boulevard",
+  dr: "drive",
+  drive: "drive",
+  ln: "lane",
+  lane: "lane",
+  hwy: "highway",
+  highway: "highway",
+};
 
 export function choosePlace(
   queryText: string,
@@ -80,6 +96,28 @@ export function normalizePlaceText(value: string): string {
     .trim();
   return tokens(stripped)
     .map((token) => (token === "st" ? "saint" : token))
+    .join(" ");
+}
+
+function normalizeStreetAddressText(value: string): string {
+  const stripped = value
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const parts = tokens(stripped);
+  return parts
+    .map((token, index) => {
+      const isSuffix = index === parts.length - 1 && parts.length > 1;
+      if (token === "st") {
+        return isSuffix ? "street" : "saint";
+      }
+      if (isSuffix && STREET_SUFFIXES[token]) {
+        return STREET_SUFFIXES[token];
+      }
+      return token;
+    })
     .join(" ");
 }
 
@@ -209,19 +247,30 @@ function isDowntownCityHit(place: Place, cityPhrase: string): boolean {
   }
   const name = normalizePlaceText(place.name);
   if (name === "downtown") {
-    return contextNameMatches(place, cityPhrase);
+    return cityContextMatches(place, cityPhrase);
   }
   return name === `downtown ${cityPhrase}` || name === cityPhrase;
 }
 
+function cityContextMatches(place: Place, cityPhrase: string): boolean {
+  return [place.placeName, place.localityName].some(
+    (value) =>
+      value !== undefined && normalizePlaceText(value) === cityPhrase,
+  );
+}
+
 function isOrdinaryNamedHit(queryText: string, place: Place): boolean {
+  if (place.featureType === "street" || place.featureType === "address") {
+    return (
+      normalizeStreetAddressText(place.name) ===
+      normalizeStreetAddressText(placePhrase(queryText))
+    );
+  }
+
   const phrase = normalizePlaceText(placePhrase(queryText));
   const name = normalizePlaceText(place.name);
   if (!hasPhrase(name, phrase)) {
     return false;
-  }
-  if (place.featureType === "street" || place.featureType === "address") {
-    return name === phrase;
   }
   if (name === phrase) {
     return true;
