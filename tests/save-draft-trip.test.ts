@@ -202,6 +202,7 @@ describe("save draft trip from a plan", () => {
   let modelAdapter: ReturnType<typeof createMockModel>;
   let mapboxAdapter: MapboxAdapter;
   const createdSessionIds: string[] = [];
+  const createdEvaluationIds: string[] = [];
 
   beforeAll(async () => {
     loadLocalEnv();
@@ -227,6 +228,11 @@ describe("save draft trip from a plan", () => {
   });
 
   afterAll(async () => {
+    if (createdEvaluationIds.length > 0) {
+      await prisma.evaluationEvent.deleteMany({
+        where: { id: { in: createdEvaluationIds } },
+      });
+    }
     if (createdSessionIds.length > 0) {
       await prisma.evaluationEvent.deleteMany({
         where: { trip: { sessionId: { in: createdSessionIds } } },
@@ -252,6 +258,36 @@ describe("save draft trip from a plan", () => {
     const sessionId = sessionIdFromSetCookie(created.headers.get("set-cookie"));
     createdSessionIds.push(sessionId);
     return sessionId;
+  }
+
+  async function captureEvaluationCreates<T>(
+    run: () => Promise<T>,
+  ): Promise<{ result: T; rows: Awaited<ReturnType<typeof prisma.evaluationEvent.findMany>> }> {
+    const ids: string[] = [];
+    const originalCreate = prisma.evaluationEvent.create.bind(
+      prisma.evaluationEvent,
+    );
+    const createSpy = vi
+      .spyOn(prisma.evaluationEvent, "create")
+      .mockImplementation(async (args) => {
+        const row = await originalCreate(args);
+        ids.push(row.id);
+        createdEvaluationIds.push(row.id);
+        return row;
+      });
+
+    try {
+      const result = await run();
+      const rows =
+        ids.length === 0
+          ? []
+          : await prisma.evaluationEvent.findMany({
+              where: { id: { in: ids } },
+            });
+      return { result, rows };
+    } finally {
+      createSpy.mockRestore();
+    }
   }
 
   async function postPlan(
@@ -381,13 +417,15 @@ describe("save draft trip from a plan", () => {
       JSON.stringify(clarificationPlan()),
     );
     const sessionId = await createSession();
-    const requestStartedAt = new Date();
 
-    const response = await postPlan(sessionId, {
-      tripRequest: "Take me to Signal Hill, and stop at the museum.",
-      locationOn: true,
-      currentLocation: gpsFix,
-    });
+    const { result: response, rows: createdEval } =
+      await captureEvaluationCreates(() =>
+        postPlan(sessionId, {
+          tripRequest: "Take me to Signal Hill, and stop at the museum.",
+          locationOn: true,
+          currentLocation: gpsFix,
+        }),
+      );
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
@@ -416,23 +454,44 @@ describe("save draft trip from a plan", () => {
       await prisma.tripEvent.count({ where: { trip: { sessionId } } }),
     ).toBe(0);
 
-    const createdEval = await prisma.evaluationEvent.findMany({
-      where: {
-        tripId: null,
-        caseId: "live-plan",
-        outcome: "clarification",
-        createdAt: { gte: requestStartedAt },
-      },
-    });
-    expect(createdEval.length).toBeGreaterThanOrEqual(1);
-    expect(
-      createdEval.every(
-        (row) =>
-          row.caseId === "live-plan" &&
-          JSON.stringify(row.toolCallsJson) === "[]" &&
-          !containsPreciseLocation(row),
-      ),
-    ).toBe(true);
+    expect(createdEval).toHaveLength(1);
+    expect(createdEval[0]?.tripId).toBeNull();
+    expect(createdEval[0]?.caseId).toBe("live-plan");
+    expect(createdEval[0]?.outcome).toBe("clarification");
+    expect(createdEval[0]?.toolCallsJson).toEqual([]);
+    expect(containsPreciseLocation(createdEval[0])).toBe(false);
+  });
+
+  it("returns clarification when evaluation logging fails and does not save a trip", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(clarificationPlan()),
+    );
+    const sessionId = await createSession();
+    const createSpy = vi
+      .spyOn(prisma.evaluationEvent, "create")
+      .mockRejectedValueOnce(new Error("evaluation log failed"));
+
+    try {
+      const response = await postPlan(sessionId, {
+        tripRequest: "Take me to Signal Hill, and stop at the museum.",
+        locationOn: true,
+        currentLocation: gpsFix,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        status: "clarification",
+        clarification: {
+          question: "Which museum should this stop use?",
+          options: ["A museum near Signal Hill", "I will type the museum name"],
+        },
+      });
+      expect(response.body).not.toHaveProperty("tripId");
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+    } finally {
+      createSpy.mockRestore();
+    }
   });
 
   it("returns the saved trip id when evaluation logging fails after a successful save", async () => {

@@ -84,11 +84,15 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
       const result = await planTrip(planInput, modelAdapter);
 
       if (result.kind === "clarification") {
-        await logLivePlan({
-          startedAt,
-          toolCalls: [],
-          outcome: "clarification",
-        });
+        try {
+          await logLivePlan({
+            startedAt,
+            toolCalls: [],
+            outcome: "clarification",
+          });
+        } catch {
+          // Return the clarification even if evaluation logging fails.
+        }
         res.status(200).json({
           status: "clarification",
           clarification: {

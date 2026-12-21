@@ -229,11 +229,27 @@ describe("POST /api/trips/plan", () => {
   let modelAdapter: ReturnType<typeof createMockModel>;
   let mapboxAdapter: MapboxAdapter;
   const createdSessionIds: string[] = [];
+  const createdEvaluationIds: string[] = [];
+  let restoreEvaluationCreate: (() => void) | undefined;
 
   beforeAll(async () => {
     loadLocalEnv();
     ({ prisma } = await import("../server/src/db/prisma"));
     ({ createApp } = await import("../server/src/app.ts"));
+
+    const originalCreate = prisma.evaluationEvent.create.bind(
+      prisma.evaluationEvent,
+    );
+    const createSpy = vi
+      .spyOn(prisma.evaluationEvent, "create")
+      .mockImplementation(async (args) => {
+        const row = await originalCreate(args);
+        createdEvaluationIds.push(row.id);
+        return row;
+      });
+    restoreEvaluationCreate = () => {
+      createSpy.mockRestore();
+    };
 
     modelAdapter = createMockModel(completePlan());
     mapboxAdapter = createMockMapbox();
@@ -266,7 +282,16 @@ describe("POST /api/trips/plan", () => {
   });
 
   afterAll(async () => {
+    restoreEvaluationCreate?.();
+    if (createdEvaluationIds.length > 0) {
+      await prisma.evaluationEvent.deleteMany({
+        where: { id: { in: createdEvaluationIds } },
+      });
+    }
     if (createdSessionIds.length > 0) {
+      await prisma.evaluationEvent.deleteMany({
+        where: { trip: { sessionId: { in: createdSessionIds } } },
+      });
       await prisma.session.deleteMany({
         where: { id: { in: createdSessionIds } },
       });
