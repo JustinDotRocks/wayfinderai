@@ -1,5 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
+import {
+  livePlanConfig,
+  logEvaluationEvent,
+} from "../db/logEvaluationEvent.js";
+import { saveDraftTrip } from "../db/saveDraftTrip.js";
 import type { MapboxAdapter } from "../maps/index.js";
 import type { ModelAdapter } from "../models/index.js";
 import { OrchestratorError } from "../orchestrator/errors.js";
@@ -8,6 +13,7 @@ import {
   TRIP_REQUEST_MAX_LENGTH,
 } from "../orchestrator/limits.js";
 import { resolvePlan } from "../orchestrator/resolvePlan.js";
+import type { TripPlan } from "../orchestrator/tripPlanSchema.js";
 
 export type PlanRouteDeps = {
   modelAdapter?: ModelAdapter;
@@ -62,6 +68,9 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
       return;
     }
 
+    const startedAt = Date.now();
+    const toolCalls: TripPlan["proposedToolCalls"] = [];
+
     try {
       const { planTrip } = await import("../orchestrator/planTrip.js");
       const modelAdapter = await getModelAdapter(deps);
@@ -75,6 +84,15 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
       const result = await planTrip(planInput, modelAdapter);
 
       if (result.kind === "clarification") {
+        try {
+          await logLivePlan({
+            startedAt,
+            toolCalls: [],
+            outcome: "clarification",
+          });
+        } catch {
+          // Return the clarification even if evaluation logging fails.
+        }
         res.status(200).json({
           status: "clarification",
           clarification: {
@@ -95,9 +113,35 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         result.plan,
         await getMapboxAdapter(deps),
         currentLocation,
+        toolCalls,
       );
-      res.status(200).json(draft);
+      const tripId = await saveDraftTrip({
+        sessionId: req.sessionId,
+        originalRequest: parsed.data.tripRequest,
+        plan: result.plan,
+      });
+      try {
+        await logLivePlan({
+          startedAt,
+          toolCalls,
+          outcome: "planned",
+          tripId,
+        });
+      } catch {
+        // Return the saved draft even if evaluation logging fails.
+      }
+      res.status(200).json({ ...draft, tripId });
     } catch (error) {
+      try {
+        await logLivePlan({
+          startedAt,
+          toolCalls,
+          outcome: "error",
+          errorType: errorTypeOf(error),
+        });
+      } catch {
+        // Keep the original plan failure response if evaluation logging fails.
+      }
       if (error instanceof OrchestratorError && error.code === "invalid_input") {
         res.status(400).json({ error: "Invalid plan request" });
         return;
@@ -107,6 +151,41 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
   });
 
   return router;
+}
+
+async function logLivePlan(input: {
+  startedAt: number;
+  toolCalls: TripPlan["proposedToolCalls"];
+  outcome: "planned" | "clarification" | "error";
+  tripId?: string;
+  errorType?: string | null;
+}): Promise<void> {
+  const config = livePlanConfig();
+  await logEvaluationEvent({
+    tripId: input.tripId ?? null,
+    model: config.model,
+    modelParameters: config.modelParameters,
+    promptVersion: config.promptVersion,
+    latencyMs: Date.now() - input.startedAt,
+    toolCalls: input.toolCalls,
+    outcome: input.outcome,
+    errorType: input.errorType ?? null,
+  });
+}
+
+function errorTypeOf(error: unknown): string | null {
+  if (error instanceof OrchestratorError) {
+    return error.code;
+  }
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return error.code;
+  }
+  return null;
 }
 
 async function getModelAdapter(deps: PlanRouteDeps): Promise<ModelAdapter> {
