@@ -14,3 +14,9 @@ export {
   tripPlanSchema,
   type TripPlan,
 } from "./tripPlanSchema.js";
+export {
+  resolvePlan,
+  type PlannedDraft,
+  type ResolvedPlace,
+  type ResolvedStop,
+} from "./resolvePlan.js";
