@@ -106,7 +106,7 @@ export function createModelAdapter(
 }
 
 function buildTripInput(input: ModelCompleteInput): string {
-  const lines = ["Trip request:", input.tripRequest, ""];
+  const lines = ["Return JSON only.", "", "Trip request:", input.tripRequest, ""];
   const startingAddress = input.startingAddress?.trim() ?? "";
   if (startingAddress !== "") {
     lines.push("Starting address:", startingAddress, "");

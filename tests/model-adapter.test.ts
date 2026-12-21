@@ -139,6 +139,38 @@ describe("Model adapter", () => {
     expect(body.input).not.toContain("Starting address:");
   });
 
+  it("includes JSON wording in the input when using json_object format", async () => {
+    const globalFetch = vi.spyOn(globalThis, "fetch");
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse(successPayload()),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await adapter.complete({
+      tripRequest: "Drive to Signal Hill",
+      startingAddress: "Harbourview Hotel",
+      locationOn: true,
+    });
+
+    const body = requestBody(fetchFn);
+    expect(body.text.format.type).toBe("json_object");
+    expect(body.input).toMatch(/json/i);
+    expect(body.input).toContain("Trip request:\nDrive to Signal Hill");
+    expect(body.input).toContain("Starting address:\nHarbourview Hotel");
+    expect(body.input).toContain("Location is on: true");
+    expect(body.instructions).toBe(DUMMY_PROMPT);
+
+    const serialized = String(requestInit(fetchFn)?.body);
+    expect(serialized).not.toMatch(/latitude/i);
+    expect(serialized).not.toMatch(/longitude/i);
+
+    expect(fetchFn).toHaveBeenCalledOnce();
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(String(fetchFn.mock.calls[0]?.[0])).toBe(
+      "https://api.openai.com/v1/responses",
+    );
+  });
+
   it("does not send latitude, longitude, or coordinate pairs", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse(successPayload()),
