@@ -20,6 +20,32 @@ vi.mock('mapbox-gl', () => {
       mapState.centers.push(center)
     }
 
+    on() {}
+
+    off() {}
+
+    isStyleLoaded() {
+      return true
+    }
+
+    addSource() {}
+
+    getSource() {
+      return { setData() {} }
+    }
+
+    removeSource() {}
+
+    addLayer() {}
+
+    getLayer() {
+      return undefined
+    }
+
+    removeLayer() {}
+
+    fitBounds() {}
+
     remove() {}
   }
 
@@ -125,7 +151,16 @@ const plannedDraft = {
     { name: 'City Library', latitude: 10.7, longitude: 20.4 },
     { name: 'Market Hall', latitude: 10.9, longitude: 20.8 },
   ],
-  route: { geometry: 'abc' },
+  route: {
+    geometry: [
+      { longitude: 20.25, latitude: 10.5 },
+      { longitude: 20.4, latitude: 10.7 },
+      { longitude: 20.8, latitude: 10.9 },
+      { longitude: 21.2, latitude: 11.1 },
+    ],
+    distanceMeters: 1200,
+    durationSeconds: 180,
+  },
   tripId: 'trip-1',
   objective: 'day trip',
 }
