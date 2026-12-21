@@ -21,6 +21,32 @@ vi.mock('mapbox-gl', () => {
       mapState.centers.push(center)
     }
 
+    on() {}
+
+    off() {}
+
+    isStyleLoaded() {
+      return true
+    }
+
+    addSource() {}
+
+    getSource() {
+      return { setData() {} }
+    }
+
+    removeSource() {}
+
+    addLayer() {}
+
+    getLayer() {
+      return undefined
+    }
+
+    removeLayer() {}
+
+    fitBounds() {}
+
     remove() {}
   }
 

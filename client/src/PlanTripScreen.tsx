@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { requestCurrentLocation } from './location.ts'
-import { TripMap, type CurrentLocation } from './TripMap.tsx'
+import {
+  TripMap,
+  type CurrentLocation,
+  type RoutePoint,
+  type StopMarker,
+} from './TripMap.tsx'
 import './PlanTripScreen.css'
 
 type LocationView =
@@ -11,6 +16,25 @@ type LocationView =
 type ClarificationView = {
   question: string
   options: string[]
+}
+
+type ResolvedPlace = {
+  name: string
+  longitude: number
+  latitude: number
+}
+
+type DraftRoute = {
+  geometry: RoutePoint[]
+  distanceMeters: number
+  durationSeconds: number
+}
+
+type DraftPlan = {
+  origin: ResolvedPlace
+  destination: ResolvedPlace
+  stops: ResolvedPlace[]
+  route: DraftRoute
 }
 
 const PLAN_REQUEST_FAILED = 'Plan request failed'
@@ -58,18 +82,85 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string')
 }
 
-function placeName(value: unknown): string | null {
-  if (!value || typeof value !== 'object' || !('name' in value)) {
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function parsePlace(value: unknown): ResolvedPlace | null {
+  if (!value || typeof value !== 'object') {
     return null
   }
-  return typeof value.name === 'string' ? value.name : null
+  if (!('name' in value) || typeof value.name !== 'string') {
+    return null
+  }
+  if (!('longitude' in value) || !isFiniteNumber(value.longitude)) {
+    return null
+  }
+  if (!('latitude' in value) || !isFiniteNumber(value.latitude)) {
+    return null
+  }
+  return {
+    name: value.name,
+    longitude: value.longitude,
+    latitude: value.latitude,
+  }
+}
+
+function parseRoute(value: unknown): DraftRoute | null {
+  if (!value || typeof value !== 'object') {
+    return null
+  }
+  if (
+    !('distanceMeters' in value) ||
+    !isFiniteNumber(value.distanceMeters) ||
+    value.distanceMeters < 0
+  ) {
+    return null
+  }
+  if (
+    !('durationSeconds' in value) ||
+    !isFiniteNumber(value.durationSeconds) ||
+    value.durationSeconds < 0
+  ) {
+    return null
+  }
+  if (
+    !('geometry' in value) ||
+    !Array.isArray(value.geometry) ||
+    value.geometry.length < 2
+  ) {
+    return null
+  }
+
+  const geometry: RoutePoint[] = []
+  for (const point of value.geometry) {
+    if (!point || typeof point !== 'object') {
+      return null
+    }
+    if (!('longitude' in point) || !isFiniteNumber(point.longitude)) {
+      return null
+    }
+    if (!('latitude' in point) || !isFiniteNumber(point.latitude)) {
+      return null
+    }
+    geometry.push({
+      longitude: point.longitude,
+      latitude: point.latitude,
+    })
+  }
+
+  return {
+    geometry,
+    distanceMeters: value.distanceMeters,
+    durationSeconds: value.durationSeconds,
+  }
 }
 
 function parsePlanSuccess(
   body: unknown,
 ):
   | { kind: 'clarification'; question: string; options: string[] }
-  | { kind: 'draft'; names: string[] }
+  | { kind: 'draft'; draft: DraftPlan }
   | null {
   if (!body || typeof body !== 'object' || !('status' in body)) {
     return null
@@ -103,26 +194,28 @@ function parsePlanSuccess(
       !('origin' in body) ||
       !('destination' in body) ||
       !('stops' in body) ||
-      !Array.isArray(body.stops)
+      !Array.isArray(body.stops) ||
+      !('route' in body)
     ) {
       return null
     }
-    const originName = placeName(body.origin)
-    const destinationName = placeName(body.destination)
-    if (originName === null || destinationName === null) {
+    const origin = parsePlace(body.origin)
+    const destination = parsePlace(body.destination)
+    const route = parseRoute(body.route)
+    if (origin === null || destination === null || route === null) {
       return null
     }
-    const stopNames: string[] = []
+    const stops: ResolvedPlace[] = []
     for (const stop of body.stops) {
-      const name = placeName(stop)
-      if (name === null) {
+      const place = parsePlace(stop)
+      if (place === null) {
         return null
       }
-      stopNames.push(name)
+      stops.push(place)
     }
     return {
       kind: 'draft',
-      names: [originName, ...stopNames, destinationName],
+      draft: { origin, destination, stops, route },
     }
   }
 
@@ -151,6 +244,25 @@ function planRequestBody(
   }
 }
 
+function formatDistance(distanceMeters: number): string {
+  return `${(distanceMeters / 1000).toFixed(1)} km`
+}
+
+function formatEta(durationSeconds: number): string {
+  if (durationSeconds === 0) {
+    return '0 min'
+  }
+  return `${Math.max(1, Math.round(durationSeconds / 60))} min`
+}
+
+function draftStopMarkers(draft: DraftPlan): StopMarker[] {
+  return [draft.origin, ...draft.stops, draft.destination].map((place) => ({
+    name: place.name,
+    longitude: place.longitude,
+    latitude: place.latitude,
+  }))
+}
+
 export function PlanTripScreen() {
   const [request, setRequest] = useState('')
   const [startingAddress, setStartingAddress] = useState('')
@@ -162,7 +274,7 @@ export function PlanTripScreen() {
   const [clarification, setClarification] = useState<ClarificationView | null>(
     null,
   )
-  const [draftNames, setDraftNames] = useState<string[] | null>(null)
+  const [draft, setDraft] = useState<DraftPlan | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -193,10 +305,21 @@ export function PlanTripScreen() {
   const currentLocation =
     locationView.kind === 'on' ? locationView.location : null
   const planDisabled = locationView.kind === 'checking' || planning
+  const stopMarkers = useMemo(
+    () => (draft ? draftStopMarkers(draft) : null),
+    [draft],
+  )
+  const draftNames = draft
+    ? [
+        draft.origin.name,
+        ...draft.stops.map((stop) => stop.name),
+        draft.destination.name,
+      ]
+    : null
 
   async function handlePlan() {
     setClarification(null)
-    setDraftNames(null)
+    setDraft(null)
     setError(null)
 
     const tripRequest = request.trim()
@@ -275,7 +398,7 @@ export function PlanTripScreen() {
         })
         return
       }
-      setDraftNames(parsed.names)
+      setDraft(parsed.draft)
     } finally {
       setPlanning(false)
     }
@@ -324,14 +447,26 @@ export function PlanTripScreen() {
           </ul>
         </section>
       ) : null}
-      {draftNames ? (
-        <ol className="draft-stops" aria-label="Draft stops">
-          {draftNames.map((name, index) => (
-            <li key={`${index}-${name}`}>{name}</li>
-          ))}
-        </ol>
+      {draft && draftNames ? (
+        <>
+          <ol className="draft-stops" aria-label="Draft stops">
+            {draftNames.map((name, index) => (
+              <li key={`${index}-${name}`}>{name}</li>
+            ))}
+          </ol>
+          <p className="draft-distance">
+            Distance: {formatDistance(draft.route.distanceMeters)}
+          </p>
+          <p className="draft-eta">
+            ETA: {formatEta(draft.route.durationSeconds)}
+          </p>
+        </>
       ) : null}
-      <TripMap currentLocation={currentLocation} />
+      <TripMap
+        currentLocation={currentLocation}
+        routeGeometry={draft?.route.geometry ?? null}
+        stopMarkers={stopMarkers}
+      />
     </main>
   )
 }
