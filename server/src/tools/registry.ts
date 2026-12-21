@@ -9,6 +9,7 @@ import {
 
 export type ToolContext = {
   currentLocation?: Coordinates;
+  resolvedPlaces?: Record<string, Coordinates>;
 };
 
 const CURRENT_LOCATION = "current location";
@@ -106,6 +107,17 @@ async function resolveCoordinates(
     };
   }
 
+  const resolved = lookupResolvedPlace(queryText, context);
+  if (resolved) {
+    return resolved;
+  }
+  if (context?.resolvedPlaces) {
+    throw new ToolRegistryError(
+      "place_not_found",
+      "No place found for the given query",
+    );
+  }
+
   const places = await adapter.geocodePlace(queryText);
   const place = places[0];
   if (!place) {
@@ -127,4 +139,25 @@ function parseArgs<T>(schema: ZodType<T>, args: unknown): T {
 
 function isCurrentLocation(queryText: string): boolean {
   return queryText.trim().toLowerCase() === CURRENT_LOCATION;
+}
+
+function lookupResolvedPlace(
+  queryText: string,
+  context: ToolContext | undefined,
+): Coordinates | undefined {
+  const places = context?.resolvedPlaces;
+  if (!places) {
+    return undefined;
+  }
+
+  const key = queryText.trim().toLowerCase();
+  for (const [query, coordinates] of Object.entries(places)) {
+    if (query.trim().toLowerCase() === key) {
+      return {
+        longitude: coordinates.longitude,
+        latitude: coordinates.latitude,
+      };
+    }
+  }
+  return undefined;
 }

@@ -1,0 +1,247 @@
+import type { Coordinates, MapboxAdapter, Place, Route } from "../maps/index.js";
+import { createToolRegistry } from "../tools/index.js";
+import { OrchestratorError } from "./errors.js";
+import type { TripPlan } from "./tripPlanSchema.js";
+
+export type ResolvedPlace = {
+  queryText: string;
+  name: string;
+  longitude: number;
+  latitude: number;
+};
+
+export type ResolvedStop = ResolvedPlace & { kind: "waypoint" };
+
+export type PlannedDraft = {
+  status: "planned";
+  objective: TripPlan["objective"];
+  origin: ResolvedPlace;
+  destination: ResolvedPlace;
+  stops: ResolvedStop[];
+  route: Route;
+};
+
+type NearbyHit = {
+  queryText: string;
+  nearQueryText: string;
+  place: Place;
+};
+
+export async function resolvePlan(
+  plan: TripPlan,
+  adapter: MapboxAdapter,
+  currentLocation?: Coordinates,
+): Promise<PlannedDraft> {
+  const registry = createToolRegistry(adapter);
+  const context = currentLocation ? { currentLocation } : undefined;
+  const geocoded = new Map<string, Place>();
+  const nearby: NearbyHit[] = [];
+  let proposedRoute = false;
+
+  for (const call of plan.proposedToolCalls) {
+    if (call.name === "computeRoute") {
+      proposedRoute = true;
+      continue;
+    }
+
+    let result: unknown;
+    try {
+      result = await registry.run(call.name, call.arguments, context);
+    } catch {
+      throw new OrchestratorError("tool_failed", "A map tool failed");
+    }
+
+    if (call.name === "geocodePlace") {
+      geocoded.set(normalize(call.arguments.queryText), requirePlace(result));
+    } else {
+      nearby.push({
+        queryText: call.arguments.queryText,
+        nearQueryText: call.arguments.nearQueryText,
+        place: requirePlace(result),
+      });
+    }
+  }
+
+  if (!proposedRoute) {
+    throw new OrchestratorError(
+      "missing_route",
+      "The plan did not include a route",
+    );
+  }
+
+  const origin = resolveNamedPlace(
+    plan.origin.queryText,
+    geocoded,
+    nearby,
+    currentLocation,
+    false,
+  );
+  const destination = resolveNamedPlace(
+    plan.destination.queryText,
+    geocoded,
+    nearby,
+    currentLocation,
+    false,
+  );
+  const stops = plan.stops.map((stop) => ({
+    ...resolveNamedPlace(
+      stop.queryText,
+      geocoded,
+      nearby,
+      currentLocation,
+      true,
+    ),
+    kind: "waypoint" as const,
+  }));
+
+  const resolvedPlaces: Record<string, Coordinates> = {};
+  for (const place of [origin, ...stops, destination]) {
+    resolvedPlaces[place.queryText] = {
+      longitude: place.longitude,
+      latitude: place.latitude,
+    };
+  }
+
+  let routeResult: unknown;
+  try {
+    routeResult = await registry.run(
+      "computeRoute",
+      {
+        queryTexts: [
+          origin.queryText,
+          ...stops.map((stop) => stop.queryText),
+          destination.queryText,
+        ],
+      },
+      { ...context, resolvedPlaces },
+    );
+  } catch {
+    throw new OrchestratorError("tool_failed", "A map tool failed");
+  }
+
+  return {
+    status: "planned",
+    objective: plan.objective,
+    origin,
+    destination,
+    stops,
+    route: requireRoute(routeResult),
+  };
+}
+
+function resolveNamedPlace(
+  queryText: string,
+  geocoded: Map<string, Place>,
+  nearby: NearbyHit[],
+  currentLocation: Coordinates | undefined,
+  preferNearby: boolean,
+): ResolvedPlace {
+  if (normalize(queryText) === "current location") {
+    if (!currentLocation) throw unresolvedPlace();
+    return {
+      queryText,
+      name: "Current location",
+      ...currentLocation,
+    };
+  }
+
+  const place = lookupPlace(queryText, geocoded, nearby, preferNearby);
+  if (!place) throw unresolvedPlace();
+  return {
+    queryText,
+    name: place.name,
+    longitude: place.longitude,
+    latitude: place.latitude,
+  };
+}
+
+function lookupPlace(
+  queryText: string,
+  geocoded: Map<string, Place>,
+  nearby: NearbyHit[],
+  preferNearby: boolean,
+): Place | undefined {
+  const nearbyMatch = matchNearbyPlace(queryText, nearby);
+  if (nearbyMatch === "ambiguous") {
+    return undefined;
+  }
+
+  const geocodedPlace = geocoded.get(normalize(queryText));
+  if (preferNearby) {
+    return nearbyMatch ?? geocodedPlace;
+  }
+  return geocodedPlace ?? nearbyMatch;
+}
+
+function matchNearbyPlace(
+  queryText: string,
+  nearby: NearbyHit[],
+): Place | "ambiguous" | undefined {
+  const key = normalize(queryText);
+  const matches = nearby.filter((hit) => {
+    const pair = `${normalize(hit.queryText)} near ${normalize(hit.nearQueryText)}`;
+    return normalize(hit.queryText) === key || pair === key;
+  });
+  if (matches.length > 1) {
+    return "ambiguous";
+  }
+  return matches[0]?.place;
+}
+
+function requirePlace(result: unknown): Place {
+  if (!Array.isArray(result) || result.length === 0 || !isPlace(result[0])) {
+    throw unresolvedPlace();
+  }
+  return result[0];
+}
+
+function requireRoute(result: unknown): Route {
+  if (!isRoute(result)) {
+    throw new OrchestratorError("tool_failed", "A map tool failed");
+  }
+  return result;
+}
+
+function isPlace(value: unknown): value is Place {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    value.name !== "" &&
+    isFiniteNumber(value.longitude) &&
+    isFiniteNumber(value.latitude)
+  );
+}
+
+function isRoute(value: unknown): value is Route {
+  return (
+    isRecord(value) &&
+    isFiniteNumber(value.distanceMeters) &&
+    isFiniteNumber(value.durationSeconds) &&
+    Array.isArray(value.geometry) &&
+    value.geometry.every(
+      (point) =>
+        isRecord(point) &&
+        isFiniteNumber(point.longitude) &&
+        isFiniteNumber(point.latitude),
+    )
+  );
+}
+
+function unresolvedPlace(): OrchestratorError {
+  return new OrchestratorError(
+    "unresolved_place",
+    "A needed place could not be resolved",
+  );
+}
+
+function normalize(queryText: string): string {
+  return queryText.trim().toLowerCase();
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}

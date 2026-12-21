@@ -1,0 +1,2 @@
+export const TRIP_REQUEST_MAX_LENGTH = 2000;
+export const STARTING_ADDRESS_MAX_LENGTH = 500;

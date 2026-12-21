@@ -1,13 +1,17 @@
 import express from "express";
 import { sessionMiddleware } from "./middleware/session.js";
 import { healthRouter } from "./routes/health.js";
+import { createPlanRouter, type PlanRouteDeps } from "./routes/plan.js";
 import { sessionRouter } from "./routes/session.js";
 
-export function createApp() {
+export type CreateAppDeps = PlanRouteDeps;
+
+export function createApp(deps: CreateAppDeps = {}) {
   const app = express();
   app.use(express.json());
   app.use(healthRouter);
   app.use(sessionMiddleware);
   app.use(sessionRouter);
+  app.use(createPlanRouter(deps));
   return app;
 }

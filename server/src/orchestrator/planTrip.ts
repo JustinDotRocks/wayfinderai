@@ -2,10 +2,13 @@ import { z } from "zod";
 import type { ModelAdapter, ModelCompleteInput } from "../models/index.js";
 import { loadPlannerPrompt, PlannerPromptError } from "../prompts/index.js";
 import { OrchestratorError } from "./errors.js";
+import {
+  STARTING_ADDRESS_MAX_LENGTH,
+  TRIP_REQUEST_MAX_LENGTH,
+} from "./limits.js";
 import { tripPlanSchema, type TripPlan } from "./tripPlanSchema.js";
 
-export const TRIP_REQUEST_MAX_LENGTH = 2000;
-export const STARTING_ADDRESS_MAX_LENGTH = 500;
+export { STARTING_ADDRESS_MAX_LENGTH, TRIP_REQUEST_MAX_LENGTH };
 
 export type PlanTripInput = {
   tripRequest: string;
