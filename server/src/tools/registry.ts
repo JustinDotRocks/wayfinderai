@@ -1,5 +1,9 @@
 import type { ZodType } from "zod";
-import type { Coordinates, MapboxAdapter } from "../maps/index.js";
+import {
+  choosePlace,
+  type Coordinates,
+  type MapboxAdapter,
+} from "../maps/index.js";
 import { ToolRegistryError } from "./errors.js";
 import {
   computeRouteArgsSchema,
@@ -10,6 +14,8 @@ import {
 export type ToolContext = {
   currentLocation?: Coordinates;
   resolvedPlaces?: Record<string, Coordinates>;
+  proximity?: Coordinates;
+  placeCache?: Record<string, Coordinates>;
 };
 
 const CURRENT_LOCATION = "current location";
@@ -23,7 +29,7 @@ export function createToolRegistry(adapter: MapboxAdapter) {
     ): Promise<unknown> {
       switch (name) {
         case "geocodePlace":
-          return runGeocodePlace(adapter, args);
+          return runGeocodePlace(adapter, args, context);
         case "searchNearbyPlaces":
           return runSearchNearbyPlaces(adapter, args, context);
         case "computeRoute":
@@ -41,6 +47,7 @@ export function createToolRegistry(adapter: MapboxAdapter) {
 async function runGeocodePlace(
   adapter: MapboxAdapter,
   args: unknown,
+  context: ToolContext | undefined,
 ): Promise<unknown> {
   const { queryText } = parseArgs(geocodePlaceArgsSchema, args);
   if (isCurrentLocation(queryText)) {
@@ -49,7 +56,7 @@ async function runGeocodePlace(
       "geocodePlace cannot resolve current location",
     );
   }
-  return adapter.geocodePlace(queryText);
+  return geocodeQuery(adapter, queryText, context?.proximity);
 }
 
 async function runSearchNearbyPlaces(
@@ -118,15 +125,38 @@ async function resolveCoordinates(
     );
   }
 
-  const places = await adapter.geocodePlace(queryText);
-  const place = places[0];
+  const cached = lookupPlaceCache(queryText, context);
+  if (cached) {
+    return cached;
+  }
+
+  const places = await geocodeQuery(adapter, queryText, context?.proximity);
+  const place = choosePlace(queryText, places, context?.proximity);
   if (!place) {
     throw new ToolRegistryError(
       "place_not_found",
       "No place found for the given query",
     );
   }
-  return { longitude: place.longitude, latitude: place.latitude };
+  const coordinates = {
+    longitude: place.longitude,
+    latitude: place.latitude,
+  };
+  if (context?.placeCache) {
+    context.placeCache[normalizeQuery(queryText)] = coordinates;
+  }
+  return coordinates;
+}
+
+function geocodeQuery(
+  adapter: MapboxAdapter,
+  queryText: string,
+  proximity: Coordinates | undefined,
+) {
+  if (proximity) {
+    return adapter.geocodePlace(queryText, proximity);
+  }
+  return adapter.geocodePlace(queryText);
 }
 
 function parseArgs<T>(schema: ZodType<T>, args: unknown): T {
@@ -145,14 +175,27 @@ function lookupResolvedPlace(
   queryText: string,
   context: ToolContext | undefined,
 ): Coordinates | undefined {
-  const places = context?.resolvedPlaces;
+  return lookupCoordinateMap(queryText, context?.resolvedPlaces);
+}
+
+function lookupPlaceCache(
+  queryText: string,
+  context: ToolContext | undefined,
+): Coordinates | undefined {
+  return lookupCoordinateMap(queryText, context?.placeCache);
+}
+
+function lookupCoordinateMap(
+  queryText: string,
+  places: Record<string, Coordinates> | undefined,
+): Coordinates | undefined {
   if (!places) {
     return undefined;
   }
 
-  const key = queryText.trim().toLowerCase();
+  const key = normalizeQuery(queryText);
   for (const [query, coordinates] of Object.entries(places)) {
-    if (query.trim().toLowerCase() === key) {
+    if (normalizeQuery(query) === key) {
       return {
         longitude: coordinates.longitude,
         latitude: coordinates.latitude,
@@ -160,4 +203,8 @@ function lookupResolvedPlace(
     }
   }
   return undefined;
+}
+
+function normalizeQuery(queryText: string): string {
+  return queryText.trim().toLowerCase();
 }

@@ -1,5 +1,11 @@
-import type { Coordinates, MapboxAdapter, Place, Route } from "../maps/index.js";
-import { createToolRegistry } from "../tools/index.js";
+import {
+  choosePlace,
+  type Coordinates,
+  type MapboxAdapter,
+  type Place,
+  type Route,
+} from "../maps/index.js";
+import { createToolRegistry, type ToolContext } from "../tools/index.js";
 import { OrchestratorError } from "./errors.js";
 import type { TripPlan } from "./tripPlanSchema.js";
 
@@ -32,12 +38,61 @@ export async function resolvePlan(
   adapter: MapboxAdapter,
   currentLocation?: Coordinates,
   executedToolCalls: TripPlan["proposedToolCalls"] = [],
+  startingAddress?: string,
 ): Promise<PlannedDraft> {
   const registry = createToolRegistry(adapter);
-  const context = currentLocation ? { currentLocation } : undefined;
+  const placeCache: Record<string, Coordinates> = {};
   const geocoded = new Map<string, Place>();
   const nearby: NearbyHit[] = [];
   let proposedRoute = false;
+  let proximity = currentLocation;
+
+  const context = (): ToolContext => ({
+    placeCache,
+    ...(currentLocation ? { currentLocation } : {}),
+    ...(proximity ? { proximity } : {}),
+  });
+
+  const rememberPlace = (queryText: string, place: Place) => {
+    geocoded.set(normalize(queryText), place);
+    placeCache[normalize(queryText)] = {
+      longitude: place.longitude,
+      latitude: place.latitude,
+    };
+  };
+
+  if (!currentLocation) {
+    const originIsCurrentLocation =
+      normalize(plan.origin.queryText) === "current location";
+    const seedQuery = startingAddress
+      ? startingAddress
+      : originIsCurrentLocation
+        ? undefined
+        : plan.origin.queryText;
+    if (seedQuery) {
+      const seedCall = {
+        name: "geocodePlace" as const,
+        arguments: { queryText: seedQuery },
+      };
+      executedToolCalls.push(seedCall);
+      let seedResult: unknown;
+      try {
+        seedResult = await registry.run(
+          seedCall.name,
+          seedCall.arguments,
+          context(),
+        );
+      } catch {
+        throw new OrchestratorError("tool_failed", "A map tool failed");
+      }
+      const seedPlace = chooseFromGeocode(seedQuery, seedResult, undefined);
+      rememberPlace(seedQuery, seedPlace);
+      proximity = {
+        longitude: seedPlace.longitude,
+        latitude: seedPlace.latitude,
+      };
+    }
+  }
 
   for (const call of plan.proposedToolCalls) {
     if (call.name === "computeRoute") {
@@ -46,22 +101,37 @@ export async function resolvePlan(
     }
 
     executedToolCalls.push(call);
+
+    if (call.name === "geocodePlace") {
+      const cached = geocoded.get(normalize(call.arguments.queryText));
+      if (cached) {
+        continue;
+      }
+
+      let result: unknown;
+      try {
+        result = await registry.run(call.name, call.arguments, context());
+      } catch {
+        throw new OrchestratorError("tool_failed", "A map tool failed");
+      }
+      rememberPlace(
+        call.arguments.queryText,
+        chooseFromGeocode(call.arguments.queryText, result, proximity),
+      );
+      continue;
+    }
+
     let result: unknown;
     try {
-      result = await registry.run(call.name, call.arguments, context);
+      result = await registry.run(call.name, call.arguments, context());
     } catch {
       throw new OrchestratorError("tool_failed", "A map tool failed");
     }
-
-    if (call.name === "geocodePlace") {
-      geocoded.set(normalize(call.arguments.queryText), requirePlace(result));
-    } else {
-      nearby.push({
-        queryText: call.arguments.queryText,
-        nearQueryText: call.arguments.nearQueryText,
-        place: requirePlace(result),
-      });
-    }
+    nearby.push({
+      queryText: call.arguments.queryText,
+      nearQueryText: call.arguments.nearQueryText,
+      place: requirePlace(result),
+    });
   }
 
   if (!proposedRoute) {
@@ -118,11 +188,10 @@ export async function resolvePlan(
 
   let routeResult: unknown;
   try {
-    routeResult = await registry.run(
-      routeCall.name,
-      routeCall.arguments,
-      { ...context, resolvedPlaces },
-    );
+    routeResult = await registry.run(routeCall.name, routeCall.arguments, {
+      ...context(),
+      resolvedPlaces,
+    });
   } catch {
     throw new OrchestratorError("tool_failed", "A map tool failed");
   }
@@ -135,6 +204,18 @@ export async function resolvePlan(
     stops,
     route: requireRoute(routeResult),
   };
+}
+
+function chooseFromGeocode(
+  queryText: string,
+  result: unknown,
+  proximity: Coordinates | undefined,
+): Place {
+  const chosen = choosePlace(queryText, requirePlaces(result), proximity);
+  if (!chosen) {
+    throw unresolvedPlace();
+  }
+  return chosen;
 }
 
 function resolveNamedPlace(
@@ -194,6 +275,19 @@ function matchNearbyPlace(
     return "ambiguous";
   }
   return matches[0]?.place;
+}
+
+function requirePlaces(result: unknown): Place[] {
+  if (!Array.isArray(result)) {
+    throw unresolvedPlace();
+  }
+  const places: Place[] = [];
+  for (const item of result) {
+    if (isPlace(item)) {
+      places.push(item);
+    }
+  }
+  return places;
 }
 
 function requirePlace(result: unknown): Place {
