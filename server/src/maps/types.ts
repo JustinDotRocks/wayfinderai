@@ -14,6 +14,8 @@ export type Place = {
   localityName?: string;
   neighborhoodName?: string;
   districtName?: string;
+  placeId?: string;
+  localityId?: string;
   featureType?: string;
 };
 

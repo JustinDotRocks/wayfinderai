@@ -213,7 +213,9 @@ function assignContextFields(
     contextField(context.country, "country_code"),
   );
   assignOptional(place, "placeName", contextField(context.place, "name"));
+  assignOptional(place, "placeId", contextField(context.place, "id"));
   assignOptional(place, "localityName", contextField(context.locality, "name"));
+  assignOptional(place, "localityId", contextField(context.locality, "id"));
   assignOptional(
     place,
     "neighborhoodName",
@@ -240,7 +242,9 @@ function assignOptional(
     | "placeName"
     | "localityName"
     | "neighborhoodName"
-    | "districtName",
+    | "districtName"
+    | "placeId"
+    | "localityId",
   value: string | undefined,
 ): void {
   if (value) {

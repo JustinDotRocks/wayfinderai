@@ -43,9 +43,17 @@ export function choosePlace(
   }
 
   let remaining = filterByQualifiers(queryText, places);
-  remaining = filterByNameAndFeature(queryText, remaining);
+  remaining = filterByNameAndFeature(queryText, remaining, proximity);
   if (remaining.length === 0) {
     return undefined;
+  }
+
+  remaining = preferExactOrdinaryName(queryText, remaining);
+
+  if (isBareDowntown(queryText) && proximity) {
+    remaining = remaining.filter(
+      (place) => distanceKm(proximity, place) <= DISTANT_TIE_KM,
+    );
   }
 
   if (isDowntownQuery(queryText)) {
@@ -124,7 +132,7 @@ function normalizeStreetAddressText(value: string): string {
 function filterByQualifiers(queryText: string, places: Place[]): Place[] {
   let remaining = places;
   for (const qualifier of requiredQualifiers(queryText)) {
-    remaining = filterByQualifier(remaining, qualifier);
+    remaining = filterByQualifier(remaining, qualifier, places);
     if (remaining.length === 0) {
       return remaining;
     }
@@ -150,17 +158,87 @@ function requiredQualifiers(queryText: string): string[] {
   return required;
 }
 
-function filterByQualifier(places: Place[], qualifier: string): Place[] {
+function filterByQualifier(
+  places: Place[],
+  qualifier: string,
+  responsePlaces: Place[],
+): Place[] {
   if (TWO_LETTER_QUALIFIER.test(qualifier)) {
     const regionMatches = places.filter((place) =>
       regionCodeMatches(place, qualifier),
     );
+    const corroborated = places.filter((place) =>
+      missingRegionCorroborated(place, qualifier, responsePlaces),
+    );
     if (regionMatches.length > 0) {
-      return regionMatches;
+      return uniquePlaces([...regionMatches, ...corroborated]);
     }
-    return places.filter((place) => countryCodeMatches(place, qualifier));
+    return places.filter(
+      (place) =>
+        countryCodeMatches(place, qualifier) ||
+        missingRegionCorroborated(place, qualifier, responsePlaces),
+    );
   }
-  return places.filter((place) => contextNameMatches(place, qualifier));
+  return places.filter(
+    (place) =>
+      contextNameMatches(place, qualifier) ||
+      missingRegionCorroborated(place, qualifier, responsePlaces),
+  );
+}
+
+function uniquePlaces(places: Place[]): Place[] {
+  const seen = new Set<Place>();
+  const unique: Place[] = [];
+  for (const place of places) {
+    if (seen.has(place)) {
+      continue;
+    }
+    seen.add(place);
+    unique.push(place);
+  }
+  return unique;
+}
+
+function hasRegionMetadata(place: Place): boolean {
+  return Boolean(place.regionName || place.regionCode || place.regionCodeFull);
+}
+
+function missingRegionCorroborated(
+  place: Place,
+  qualifier: string,
+  responsePlaces: Place[],
+): boolean {
+  if (hasRegionMetadata(place)) {
+    return false;
+  }
+  if (!place.placeName && !place.localityName) {
+    return false;
+  }
+  return responsePlaces.some(
+    (sibling) =>
+      sibling !== place &&
+      sharesMunicipalityId(place, sibling) &&
+      siblingHasRegionQualifier(sibling, qualifier),
+  );
+}
+
+function sharesMunicipalityId(place: Place, sibling: Place): boolean {
+  return Boolean(
+    (place.placeId && sibling.placeId && place.placeId === sibling.placeId) ||
+      (place.localityId &&
+        sibling.localityId &&
+        place.localityId === sibling.localityId),
+  );
+}
+
+function siblingHasRegionQualifier(sibling: Place, qualifier: string): boolean {
+  if (TWO_LETTER_QUALIFIER.test(qualifier)) {
+    return regionCodeMatches(sibling, qualifier);
+  }
+  return Boolean(
+    sibling.regionName &&
+      hasPhrase(normalizePlaceText(sibling.regionName), qualifier),
+  );
 }
 
 function regionCodeMatches(place: Place, qualifier: string): boolean {
@@ -195,15 +273,30 @@ function contextNameMatches(place: Place, qualifier: string): boolean {
   );
 }
 
-function filterByNameAndFeature(queryText: string, places: Place[]): Place[] {
+function filterByNameAndFeature(
+  queryText: string,
+  places: Place[],
+  proximity: Coordinates | undefined,
+): Place[] {
   if (isBareDowntown(queryText)) {
-    return places.filter(isBareDowntownHit);
+    return places.filter((place) => isBareDowntownHit(place, proximity));
   }
   const cityPhrase = downtownCityPhrase(queryText);
   if (cityPhrase) {
     return places.filter((place) => isDowntownCityHit(place, cityPhrase));
   }
   return places.filter((place) => isOrdinaryNamedHit(queryText, place));
+}
+
+function preferExactOrdinaryName(queryText: string, places: Place[]): Place[] {
+  if (isDowntownQuery(queryText)) {
+    return places;
+  }
+  const phrase = normalizePlaceText(placePhrase(queryText));
+  const exact = places.filter(
+    (place) => normalizePlaceText(place.name) === phrase,
+  );
+  return exact.length > 0 ? exact : places;
 }
 
 function isDowntownQuery(queryText: string): boolean {
@@ -235,17 +328,35 @@ function isGeographicFeature(place: Place): boolean {
   );
 }
 
-function isBareDowntownHit(place: Place): boolean {
+function isBareDowntownHit(
+  place: Place,
+  proximity: Coordinates | undefined,
+): boolean {
+  const name = normalizePlaceText(place.name);
+  if (isGeographicFeature(place) && name === "downtown") {
+    return true;
+  }
+  if (place.featureType !== "poi" || !proximity || !name.startsWith("downtown ")) {
+    return false;
+  }
+  const cityPhrase = name.slice("downtown ".length).trim();
   return (
-    isGeographicFeature(place) && normalizePlaceText(place.name) === "downtown"
+    cityPhrase !== "" &&
+    cityContextMatches(place, cityPhrase) &&
+    distanceKm(proximity, place) <= DISTANT_TIE_KM
   );
 }
 
 function isDowntownCityHit(place: Place, cityPhrase: string): boolean {
+  const name = normalizePlaceText(place.name);
+  if (place.featureType === "poi") {
+    return (
+      name === `downtown ${cityPhrase}` && cityContextMatches(place, cityPhrase)
+    );
+  }
   if (!isGeographicFeature(place)) {
     return false;
   }
-  const name = normalizePlaceText(place.name);
   if (name === "downtown") {
     return cityContextMatches(place, cityPhrase);
   }
@@ -310,7 +421,14 @@ function isExplicitDowntownHit(queryText: string, place: Place): boolean {
     return true;
   }
   const cityPhrase = downtownCityPhrase(queryText);
-  return Boolean(cityPhrase && name === `downtown ${cityPhrase}`);
+  if (cityPhrase && name === `downtown ${cityPhrase}`) {
+    return true;
+  }
+  return Boolean(
+    isBareDowntown(queryText) &&
+      place.featureType === "poi" &&
+      name.startsWith("downtown "),
+  );
 }
 
 function nearestPlace(places: Place[], proximity: Coordinates): Place {

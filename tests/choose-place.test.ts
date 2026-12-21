@@ -570,4 +570,130 @@ describe("choosePlace", () => {
       choosePlace("12 Dock St, St. John's, NL", [otherDockStreetAddress]),
     ).toBeUndefined();
   });
+
+  it("matches a live downtown St. John's POI and still rejects unrelated POIs", () => {
+    const downtownStJohnsPoi: Place = {
+      name: "Downtown St. John's",
+      longitude: -52.7089,
+      latitude: 47.5645,
+      featureType: "poi",
+      placeName: "St. John's",
+      regionName: "Newfoundland and Labrador",
+      countryName: "Canada",
+    };
+    const homeInDowntown: Place = {
+      name: "Home in downtown St. John's",
+      longitude: -52.7178,
+      latitude: 47.5644,
+      featureType: "poi",
+      placeName: "St. John's",
+    };
+    expect(
+      choosePlace(
+        "downtown St. John's",
+        [downtownStJohnsPoi, homeInDowntown, stJohnsAirport, saintJohnsStreet],
+        { longitude: -52.95125969, latitude: 47.52715367 },
+      ),
+    ).toEqual(downtownStJohnsPoi);
+    expect(choosePlace("downtown St. John's", [homeInDowntown])).toBeUndefined();
+    expect(choosePlace("downtown St. John's", [stJohnsAirport])).toBeUndefined();
+  });
+
+  it("keeps an exact Manuels River POI when region is missing but a sibling place id corroborates Newfoundland", () => {
+    const liveManuelsRiver: Place = {
+      name: "Manuels River",
+      longitude: -52.95125969,
+      latitude: 47.52715367,
+      featureType: "poi",
+      fullAddress: "Conception Bay South, A1W 4L7, Canada",
+      countryName: "Canada",
+      placeName: "Conception Bay South",
+      placeId: "dXJuOm1ieHBsYzorWWdu",
+      neighborhoodName: "Chamberlains",
+    };
+    const liveLinearPark: Place = {
+      name: "Manuels River Linear Park",
+      longitude: -52.94625,
+      latitude: 47.520722222222,
+      featureType: "poi",
+      fullAddress: "Conception Bay South, Newfoundland and Labrador, Canada",
+      countryName: "Canada",
+      regionName: "Newfoundland and Labrador",
+      placeName: "Conception Bay South",
+    };
+    const liveManuelsNeighborhood: Place = {
+      name: "Manuels",
+      longitude: -52.94453,
+      latitude: 47.520916,
+      featureType: "neighborhood",
+      countryName: "Canada",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      regionCodeFull: "CA-NL",
+      placeName: "Conception Bay South",
+      placeId: "dXJuOm1ieHBsYzorWWdu",
+    };
+    expect(
+      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
+        liveManuelsRiver,
+        liveLinearPark,
+        liveManuelsNeighborhood,
+      ]),
+    ).toEqual(liveManuelsRiver);
+    expect(
+      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
+        liveManuelsRiver,
+        liveLinearPark,
+      ]),
+    ).toEqual(liveLinearPark);
+    expect(
+      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
+        {
+          ...liveManuelsRiver,
+          regionName: "New Brunswick",
+          regionCode: "NB",
+        },
+        liveLinearPark,
+        liveManuelsNeighborhood,
+      ]),
+    ).toEqual(liveLinearPark);
+  });
+
+  it("does not resolve a lone distant bare downtown candidate when GPS is in another city", () => {
+    const vancouverDowntown: Place = {
+      name: "Downtown",
+      longitude: -123.117424,
+      latitude: 49.284267,
+      featureType: "neighborhood",
+      placeName: "Vancouver",
+      regionName: "British Columbia",
+      countryName: "Canada",
+    };
+    const downtownComics: Place = {
+      name: "Downtown Comics",
+      longitude: -52.70211869,
+      latitude: 47.56912311,
+      featureType: "poi",
+      placeName: "St. John's",
+    };
+    expect(
+      choosePlace("downtown", [downtownComics, vancouverDowntown], stJohnsProximity),
+    ).toBeUndefined();
+    expect(choosePlace("downtown", [vancouverDowntown], stJohnsProximity)).toBeUndefined();
+  });
+
+  it("matches a nearby Downtown St. John's POI for a bare downtown query with GPS", () => {
+    const downtownStJohnsPoi: Place = {
+      name: "Downtown St. John's",
+      longitude: -52.7089,
+      latitude: 47.5645,
+      featureType: "poi",
+      placeName: "St. John's",
+      regionName: "Newfoundland and Labrador",
+    };
+    expect(
+      choosePlace("downtown", [downtownStJohnsPoi], stJohnsProximity),
+    ).toEqual(downtownStJohnsPoi);
+    expect(choosePlace("downtown", [downtownPoi], stJohnsProximity)).toBeUndefined();
+  });
 });
