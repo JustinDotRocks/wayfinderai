@@ -1,6 +1,6 @@
 import type { ZodType } from "zod";
 import {
-  choosePlace,
+  lookupNamedPlace,
   type Coordinates,
   type MapboxAdapter,
 } from "../maps/index.js";
@@ -130,8 +130,9 @@ async function resolveCoordinates(
     return cached;
   }
 
-  const places = await geocodeQuery(adapter, queryText, context?.proximity);
-  const place = choosePlace(queryText, places, context?.proximity);
+  const place = context?.proximity
+    ? await lookupNamedPlace(adapter, queryText, context.proximity)
+    : await lookupNamedPlace(adapter, queryText);
   if (!place) {
     throw new ToolRegistryError(
       "place_not_found",

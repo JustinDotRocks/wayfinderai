@@ -58,11 +58,21 @@ const gpsProximity = {
   latitude: gpsFix.latitude,
 };
 
+const newfoundlandContext = {
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "St. John's",
+};
+
 const downtownStJohnsNl: Place = {
   name: "St. John's",
   longitude: -52.7126,
   latitude: 47.5615,
   fullAddress: "St. John's, Newfoundland and Labrador, Canada",
+  ...newfoundlandContext,
 };
 
 const saintJohnsPlaceNy: Place = {
@@ -70,6 +80,11 @@ const saintJohnsPlaceNy: Place = {
   longitude: -73.95,
   latitude: 40.67,
   fullAddress: "Saint Johns Place, New York, United States",
+  regionName: "New York",
+  regionCode: "NY",
+  regionCodeFull: "US-NY",
+  countryName: "United States",
+  countryCode: "US",
 };
 
 const signalHillNl: Place = {
@@ -77,6 +92,7 @@ const signalHillNl: Place = {
   longitude: -52.6814,
   latitude: 47.5707,
   fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+  ...newfoundlandContext,
 };
 
 const signalHillCa: Place = {
@@ -84,6 +100,11 @@ const signalHillCa: Place = {
   longitude: -118.167,
   latitude: 33.804,
   fullAddress: "Signal Hill, California, United States",
+  regionName: "California",
+  regionCode: "CA",
+  regionCodeFull: "US-CA",
+  countryName: "United States",
+  countryCode: "US",
 };
 
 const downtownStJohnsMi: Place = {
@@ -1068,16 +1089,24 @@ describe("POST /api/trips/plan", () => {
       ],
     });
     modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
-    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
-      const key = query.trim().toLowerCase();
-      if (key.includes("downtown")) {
-        return [saintJohnsPlaceNy, downtownStJohnsNl];
-      }
-      if (key.includes("signal hill")) {
-        return [signalHillCa, signalHillNl];
-      }
-      return [];
-    });
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(
+      async (query, _proximity, country) => {
+        const key = query.trim().toLowerCase();
+        if (key === "downtown st. john's, nl" && !country) {
+          return [saintJohnsPlaceNy];
+        }
+        if (key === "st. john's, nl") {
+          return [downtownStJohnsNl];
+        }
+        if (key === "downtown st. john's, nl" && country === "CA") {
+          return [downtownStJohnsNl];
+        }
+        if (key.includes("signal hill")) {
+          return [signalHillCa, signalHillNl];
+        }
+        return [];
+      },
+    );
     const sessionId = await createSession();
 
     const response = await fetch(`${baseUrl}/api/trips/plan`, {
@@ -1106,6 +1135,165 @@ describe("POST /api/trips/plan", () => {
     expect(body.destination.longitude).toBeLessThan(-52);
     expect(body.destination.latitude).toBeGreaterThan(47);
     expect(body.destination.latitude).toBeLessThan(48);
+    expect(
+      geocodeFirstArgs(mapboxAdapter).filter(
+        (query) => query === "downtown st. john's, nl",
+      ),
+    ).toHaveLength(2);
+    expect(geocodeFirstArgs(mapboxAdapter)).toContain("st. john's, nl");
+    const retryCall = vi
+      .mocked(mapboxAdapter.geocodePlace)
+      .mock.calls.find(
+        (call) =>
+          String(call[0]).trim().toLowerCase() === "downtown st. john's, nl" &&
+          call[2] === "CA",
+      );
+    expect(retryCall?.[1]).toEqual({
+      longitude: downtownStJohnsNl.longitude,
+      latitude: downtownStJohnsNl.latitude,
+    });
+    expect(retryCall?.[2]).toBe("CA");
+    for (const call of vi.mocked(mapboxAdapter.geocodePlace).mock.calls) {
+      expect(call.includes(undefined)).toBe(false);
+    }
+  });
+
+  it("does not choose Signal Hill for a downtown origin and uses the named city after retry", async () => {
+    const livePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "downtown St. John's, NL", category: null },
+      destination: {
+        queryText: "Signal Hill, St. John's, NL",
+        category: "landmark",
+      },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "downtown St. John's, NL" },
+        },
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Signal Hill, St. John's, NL" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "downtown St. John's, NL",
+              "Signal Hill, St. John's, NL",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(
+      async (query, _proximity, country) => {
+        const key = query.trim().toLowerCase();
+        if (key === "downtown st. john's, nl" && !country) {
+          return [signalHillNl];
+        }
+        if (key === "st. john's, nl") {
+          return [downtownStJohnsNl];
+        }
+        if (key === "downtown st. john's, nl" && country === "CA") {
+          return [signalHillNl, downtownStJohnsNl];
+        }
+        if (key.includes("signal hill")) {
+          return [signalHillNl];
+        }
+        return [];
+      },
+    );
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from downtown St. John's, NL to Signal Hill, St. John's, NL",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as {
+      origin: { name: string; longitude: number; latitude: number };
+      destination: { name: string };
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.origin.name).toBe("St. John's");
+    expect(body.origin.longitude).toBe(downtownStJohnsNl.longitude);
+    expect(body.origin.latitude).toBe(downtownStJohnsNl.latitude);
+    expect(body.destination.name).toBe("Signal Hill");
+  });
+
+  it("returns 502 when a downtown retry still yields only Signal Hill", async () => {
+    const livePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "downtown St. John's, NL", category: null },
+      destination: {
+        queryText: "Signal Hill, St. John's, NL",
+        category: "landmark",
+      },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "downtown St. John's, NL" },
+        },
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Signal Hill, St. John's, NL" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "downtown St. John's, NL",
+              "Signal Hill, St. John's, NL",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key.includes("downtown") || key.includes("signal hill")) {
+        return [signalHillNl];
+      }
+      if (key === "st. john's, nl") {
+        return [downtownStJohnsNl];
+      }
+      return [];
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from downtown St. John's, NL to Signal Hill, St. John's, NL",
+        locationOn: false,
+      }),
+    });
+    const body: unknown = await response.json();
+
+    expect(response.status).toBe(502);
+    expect(body).toEqual({ error: "Plan request failed" });
   });
 
   it("returns 502 for unqualified distant Signal Hill or downtown St. Johns candidates", async () => {

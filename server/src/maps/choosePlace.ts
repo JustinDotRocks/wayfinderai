@@ -1,146 +1,9 @@
 import type { Coordinates, Place } from "./types.js";
 
-const CANADIAN_CODE_NAMES: Record<string, string[]> = {
-  nl: ["nl", "newfoundland", "labrador", "newfoundland and labrador"],
-  ns: ["ns", "nova scotia"],
-  nb: ["nb", "new brunswick"],
-  pe: ["pe", "prince edward island"],
-  qc: ["qc", "quebec"],
-  on: ["on", "ontario"],
-  mb: ["mb", "manitoba"],
-  sk: ["sk", "saskatchewan"],
-  ab: ["ab", "alberta"],
-  bc: ["bc", "british columbia"],
-  yt: ["yt", "yukon"],
-  nt: ["nt", "northwest territories"],
-  nu: ["nu", "nunavut"],
-};
-
-const US_CODE_NAMES: Record<string, string> = {
-  al: "alabama",
-  ak: "alaska",
-  az: "arizona",
-  ar: "arkansas",
-  ca: "california",
-  co: "colorado",
-  ct: "connecticut",
-  de: "delaware",
-  fl: "florida",
-  ga: "georgia",
-  hi: "hawaii",
-  id: "idaho",
-  il: "illinois",
-  in: "indiana",
-  ia: "iowa",
-  ks: "kansas",
-  ky: "kentucky",
-  la: "louisiana",
-  me: "maine",
-  md: "maryland",
-  ma: "massachusetts",
-  mi: "michigan",
-  mn: "minnesota",
-  ms: "mississippi",
-  mo: "missouri",
-  mt: "montana",
-  ne: "nebraska",
-  nv: "nevada",
-  nh: "new hampshire",
-  nj: "new jersey",
-  nm: "new mexico",
-  ny: "new york",
-  nc: "north carolina",
-  nd: "north dakota",
-  oh: "ohio",
-  ok: "oklahoma",
-  or: "oregon",
-  pa: "pennsylvania",
-  ri: "rhode island",
-  sc: "south carolina",
-  sd: "south dakota",
-  tn: "tennessee",
-  tx: "texas",
-  ut: "utah",
-  vt: "vermont",
-  va: "virginia",
-  wa: "washington",
-  wv: "west virginia",
-  wi: "wisconsin",
-  wy: "wyoming",
-};
-
-const REGION_NAMES = [
-  "newfoundland and labrador",
-  "newfoundland",
-  "labrador",
-  "nova scotia",
-  "new brunswick",
-  "prince edward island",
-  "quebec",
-  "ontario",
-  "manitoba",
-  "saskatchewan",
-  "alberta",
-  "british columbia",
-  "yukon",
-  "northwest territories",
-  "nunavut",
-  "canada",
-  "alabama",
-  "alaska",
-  "arizona",
-  "arkansas",
-  "california",
-  "colorado",
-  "connecticut",
-  "delaware",
-  "florida",
-  "georgia",
-  "hawaii",
-  "idaho",
-  "illinois",
-  "indiana",
-  "iowa",
-  "kansas",
-  "kentucky",
-  "louisiana",
-  "maine",
-  "maryland",
-  "massachusetts",
-  "michigan",
-  "minnesota",
-  "mississippi",
-  "missouri",
-  "montana",
-  "nebraska",
-  "nevada",
-  "new hampshire",
-  "new jersey",
-  "new mexico",
-  "new york",
-  "north carolina",
-  "north dakota",
-  "ohio",
-  "oklahoma",
-  "oregon",
-  "pennsylvania",
-  "rhode island",
-  "south carolina",
-  "south dakota",
-  "tennessee",
-  "texas",
-  "utah",
-  "vermont",
-  "virginia",
-  "washington",
-  "west virginia",
-  "wisconsin",
-  "wyoming",
-];
-
 const EARTH_RADIUS_KM = 6371;
 const TIE_DISTANCE_KM = 1;
 const DISTANT_TIE_KM = 200;
+const TWO_LETTER_QUALIFIER = /^[a-z]{2}$/;
 
 export function choosePlace(
   queryText: string,
@@ -151,10 +14,7 @@ export function choosePlace(
     return undefined;
   }
 
-  const required = requiredQualifiers(queryText);
-  const remaining = places.filter((place) =>
-    required.every((qualifier) => haystackHasQualifier(place, qualifier)),
-  );
+  const remaining = filterByQualifiers(queryText, places);
   if (remaining.length === 0) {
     return undefined;
   }
@@ -186,51 +46,89 @@ export function choosePlace(
   return tied[0];
 }
 
+export function normalizePlaceText(value: string): string {
+  const stripped = value
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return tokens(stripped)
+    .map((token) => (token === "st" ? "saint" : token))
+    .join(" ");
+}
+
+function filterByQualifiers(queryText: string, places: Place[]): Place[] {
+  let remaining = places;
+  for (const qualifier of requiredQualifiers(queryText)) {
+    remaining = filterByQualifier(remaining, qualifier);
+    if (remaining.length === 0) {
+      return remaining;
+    }
+  }
+  return remaining;
+}
+
 function requiredQualifiers(queryText: string): string[] {
+  if (!queryText.includes(",")) {
+    return [];
+  }
+
   const required: string[] = [];
   const seen = new Set<string>();
-  const add = (qualifier: string) => {
+  for (const segment of queryText.split(",").slice(1)) {
+    const qualifier = normalizePlaceText(segment);
     if (qualifier === "" || seen.has(qualifier)) {
-      return;
+      continue;
     }
     seen.add(qualifier);
     required.push(qualifier);
-  };
-
-  if (queryText.includes(",")) {
-    const segments = queryText.split(",");
-    for (const segment of segments.slice(1)) {
-      add(normalizePlaceText(segment));
-    }
-  }
-
-  const normalizedQuery = normalizePlaceText(queryText);
-  for (const region of REGION_NAMES) {
-    if (hasPhrase(normalizedQuery, region)) {
-      add(region);
-    }
   }
   return required;
 }
 
-function haystackHasQualifier(place: Place, qualifier: string): boolean {
-  const haystack = placeHaystack(place);
-  const codeNames = codeMatchNames(qualifier);
-  if (codeNames) {
-    return codeNames.some((name) => hasPhrase(haystack, name));
+function filterByQualifier(places: Place[], qualifier: string): Place[] {
+  if (TWO_LETTER_QUALIFIER.test(qualifier)) {
+    const regionMatches = places.filter((place) =>
+      regionCodeMatches(place, qualifier),
+    );
+    if (regionMatches.length > 0) {
+      return regionMatches;
+    }
+    return places.filter((place) => countryCodeMatches(place, qualifier));
   }
-  return hasPhrase(haystack, qualifier);
+  return places.filter((place) => contextNameMatches(place, qualifier));
 }
 
-function codeMatchNames(qualifier: string): string[] | undefined {
-  if (CANADIAN_CODE_NAMES[qualifier]) {
-    return CANADIAN_CODE_NAMES[qualifier];
+function regionCodeMatches(place: Place, qualifier: string): boolean {
+  if (place.regionCode && normalizePlaceText(place.regionCode) === qualifier) {
+    return true;
   }
-  const stateName = US_CODE_NAMES[qualifier];
-  if (stateName) {
-    return [qualifier, stateName];
+  if (!place.regionCodeFull) {
+    return false;
   }
-  return undefined;
+  const parts = place.regionCodeFull.split("-");
+  const regionPart = parts[parts.length - 1];
+  return Boolean(regionPart && normalizePlaceText(regionPart) === qualifier);
+}
+
+function countryCodeMatches(place: Place, qualifier: string): boolean {
+  return Boolean(
+    place.countryCode && normalizePlaceText(place.countryCode) === qualifier,
+  );
+}
+
+function contextNameMatches(place: Place, qualifier: string): boolean {
+  return [
+    place.regionName,
+    place.countryName,
+    place.placeName,
+    place.localityName,
+    place.neighborhoodName,
+  ].some(
+    (value) =>
+      value !== undefined && hasPhrase(normalizePlaceText(value), qualifier),
+  );
 }
 
 function scorePlace(queryText: string, place: Place): number {
@@ -244,7 +142,7 @@ function scorePlace(queryText: string, place: Place): number {
   }
 
   const firstSegment = queryText.includes(",")
-    ? queryText.split(",")[0] ?? queryText
+    ? (queryText.split(",")[0] ?? queryText)
     : queryText;
   if (normalizePlaceText(place.name) === normalizePlaceText(firstSegment)) {
     score += 2;
@@ -285,18 +183,6 @@ function placeHaystack(place: Place): string {
     return name;
   }
   return `${name} ${normalizePlaceText(place.fullAddress)}`;
-}
-
-function normalizePlaceText(value: string): string {
-  const stripped = value
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return tokens(stripped)
-    .map((token) => (token === "st" ? "saint" : token))
-    .join(" ");
 }
 
 function tokens(value: string): string[] {

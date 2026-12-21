@@ -3,11 +3,37 @@ import { choosePlace, type Place } from "../server/src/maps/index.ts";
 
 const stJohnsProximity = { longitude: -52.7126, latitude: 47.5615 };
 
+const newfoundlandContext = {
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "St. John's",
+};
+
+const californiaContext = {
+  regionName: "California",
+  regionCode: "CA",
+  regionCodeFull: "US-CA",
+  countryName: "United States",
+  countryCode: "US",
+};
+
+const newYorkContext = {
+  regionName: "New York",
+  regionCode: "NY",
+  regionCodeFull: "US-NY",
+  countryName: "United States",
+  countryCode: "US",
+};
+
 const signalHillNl: Place = {
   name: "Signal Hill",
   longitude: -52.6814,
   latitude: 47.5707,
   fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+  ...newfoundlandContext,
 };
 
 const signalHillCa: Place = {
@@ -15,6 +41,7 @@ const signalHillCa: Place = {
   longitude: -118.167,
   latitude: 33.804,
   fullAddress: "Signal Hill, California, United States",
+  ...californiaContext,
 };
 
 const signalHillNy: Place = {
@@ -22,6 +49,7 @@ const signalHillNy: Place = {
   longitude: -73.99,
   latitude: 40.71,
   fullAddress: "Signal Hill, New York, United States",
+  ...newYorkContext,
 };
 
 const saintJohnsPlaceNy: Place = {
@@ -29,6 +57,7 @@ const saintJohnsPlaceNy: Place = {
   longitude: -73.95,
   latitude: 40.67,
   fullAddress: "Saint Johns Place, New York, United States",
+  ...newYorkContext,
 };
 
 const downtownStJohnsNl: Place = {
@@ -36,6 +65,16 @@ const downtownStJohnsNl: Place = {
   longitude: -52.7126,
   latitude: 47.5615,
   fullAddress: "St. John's, Newfoundland and Labrador, Canada",
+  ...newfoundlandContext,
+};
+
+const canadaCountryOnly: Place = {
+  name: "Signal Hill",
+  longitude: -52.6814,
+  latitude: 47.5707,
+  fullAddress: "Signal Hill, Canada",
+  countryName: "Canada",
+  countryCode: "CA",
 };
 
 const museumWaterStreet: Place = {
@@ -61,15 +100,27 @@ describe("choosePlace", () => {
     ).toEqual(downtownStJohnsNl);
   });
 
-  it("keeps a Newfoundland and Labrador address for downtown St. John's, NL", () => {
+  it("keeps a Newfoundland and Labrador candidate for downtown St. John's, NL", () => {
     expect(
       choosePlace("downtown St. John's, NL", [downtownStJohnsNl]),
     ).toEqual(downtownStJohnsNl);
   });
 
-  it("matches NL to Newfoundland and Labrador", () => {
+  it("matches NL to Mapbox region_code NL", () => {
     expect(choosePlace("Signal Hill, NL", [signalHillCa, signalHillNl])).toEqual(
       signalHillNl,
+    );
+  });
+
+  it("matches NL from region_code_full CA-NL", () => {
+    const regionFullOnly: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      regionCodeFull: "CA-NL",
+    };
+    expect(choosePlace("Signal Hill, NL", [signalHillCa, regionFullOnly])).toEqual(
+      regionFullOnly,
     );
   });
 
@@ -85,9 +136,19 @@ describe("choosePlace", () => {
     ).toEqual(signalHillNy);
   });
 
-  it("matches CA to California", () => {
-    expect(choosePlace("Signal Hill, CA", [signalHillNl, signalHillCa])).toEqual(
-      signalHillCa,
+  it("matches CA to California region_code before Canada country_code", () => {
+    expect(
+      choosePlace("Signal Hill, CA", [
+        signalHillNl,
+        canadaCountryOnly,
+        signalHillCa,
+      ]),
+    ).toEqual(signalHillCa);
+  });
+
+  it("matches CA to Canada country_code when no remaining candidate has region_code CA", () => {
+    expect(choosePlace("Signal Hill, CA", [signalHillNy, canadaCountryOnly])).toEqual(
+      canadaCountryOnly,
     );
   });
 
@@ -118,12 +179,23 @@ describe("choosePlace", () => {
     );
   });
 
-  it("drops a candidate with no fullAddress when a required qualifier is missing from name", () => {
+  it("drops a candidate with missing context when a required qualifier is present", () => {
     const namelessRegion: Place = {
       name: "Signal Hill",
       longitude: -118.167,
       latitude: 33.804,
+      fullAddress: "Signal Hill, California, United States",
     };
     expect(choosePlace("Signal Hill, California", [namelessRegion])).toBeUndefined();
+  });
+
+  it("does not match NL from a fullAddress expansion when region_code is missing", () => {
+    const addressOnly: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+    };
+    expect(choosePlace("Signal Hill, NL", [addressOnly])).toBeUndefined();
   });
 });
