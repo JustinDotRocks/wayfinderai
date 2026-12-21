@@ -919,6 +919,54 @@ describe("POST /api/trips/plan", () => {
     ]);
   });
 
+  it("seeds location-off lookups from a starting address that differs from origin", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    const sessionId = await createSession();
+    const harbourviewProximity = {
+      longitude: -52.7081,
+      latitude: 47.5615,
+    };
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel.",
+        startingAddress: "Harbourview Hotel",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+    expect(vi.mocked(mapboxAdapter.geocodePlace).mock.calls[0]).toEqual([
+      "Harbourview Hotel",
+    ]);
+    const startingAddressCalls = vi
+      .mocked(mapboxAdapter.geocodePlace)
+      .mock.calls.filter(
+        (call) => String(call[0]).trim().toLowerCase() === "harbourview hotel",
+      );
+    expect(startingAddressCalls).toHaveLength(1);
+    expect(startingAddressCalls[0]).toEqual(["Harbourview Hotel"]);
+
+    for (const query of ["downtown", "signal hill"]) {
+      const laterCall = vi
+        .mocked(mapboxAdapter.geocodePlace)
+        .mock.calls.find(
+          (call) => String(call[0]).trim().toLowerCase() === query,
+        );
+      expect(laterCall?.[1]).toEqual(harbourviewProximity);
+    }
+  });
+
   it("fails location off current location with no starting address without geocoding that phrase", async () => {
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(currentLocationPlan()),

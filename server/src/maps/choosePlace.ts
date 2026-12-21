@@ -291,7 +291,7 @@ function normalizePlaceText(value: string): string {
   const stripped = value
     .toLowerCase()
     .replace(/['’]/g, "")
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
   return tokens(stripped)

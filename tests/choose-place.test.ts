@@ -17,6 +17,13 @@ const signalHillCa: Place = {
   fullAddress: "Signal Hill, California, United States",
 };
 
+const signalHillNy: Place = {
+  name: "Signal Hill",
+  longitude: -73.99,
+  latitude: 40.71,
+  fullAddress: "Signal Hill, New York, United States",
+};
+
 const saintJohnsPlaceNy: Place = {
   name: "Saint Johns Place",
   longitude: -73.95,
@@ -64,6 +71,18 @@ describe("choosePlace", () => {
     expect(choosePlace("Signal Hill, NL", [signalHillCa, signalHillNl])).toEqual(
       signalHillNl,
     );
+  });
+
+  it("keeps the Newfoundland candidate for Signal Hill, N.L.", () => {
+    expect(
+      choosePlace("Signal Hill, N.L.", [signalHillCa, signalHillNl]),
+    ).toEqual(signalHillNl);
+  });
+
+  it("does not keep a California candidate for Signal Hill, N.Y. when New York is present", () => {
+    expect(
+      choosePlace("Signal Hill, N.Y.", [signalHillCa, signalHillNy]),
+    ).toEqual(signalHillNy);
   });
 
   it("matches CA to California", () => {
