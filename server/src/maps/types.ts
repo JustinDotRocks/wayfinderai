@@ -5,6 +5,15 @@ export type Place = {
   longitude: number;
   latitude: number;
   fullAddress?: string;
+  regionName?: string;
+  regionCode?: string;
+  regionCodeFull?: string;
+  countryName?: string;
+  countryCode?: string;
+  placeName?: string;
+  localityName?: string;
+  neighborhoodName?: string;
+  featureType?: string;
 };
 
 export type Route = {
@@ -30,7 +39,11 @@ export class MapboxAdapterError extends Error {
 }
 
 export interface MapboxAdapter {
-  geocodePlace(query: string, proximity?: Coordinates): Promise<Place[]>;
+  geocodePlace(
+    query: string,
+    proximity?: Coordinates,
+    country?: string,
+  ): Promise<Place[]>;
   searchNearbyPlaces(input: {
     query: string;
     longitude: number;

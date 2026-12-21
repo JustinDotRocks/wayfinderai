@@ -65,6 +65,7 @@ export function createMapboxAdapter(
     async geocodePlace(
       query: string,
       proximity?: Coordinates,
+      country?: string,
     ): Promise<Place[]> {
       requireQuery(query);
       const params: Record<string, string> = {
@@ -73,6 +74,9 @@ export function createMapboxAdapter(
       };
       if (proximity) {
         params.proximity = `${proximity.longitude},${proximity.latitude}`;
+      }
+      if (country) {
+        params.country = country;
       }
       const payload = await requestJson("/search/geocode/v6/forward", params);
       return mapFeaturesToPlaces(payload);
@@ -171,7 +175,68 @@ function mapFeatureToPlace(feature: unknown): Place | undefined {
     place.fullAddress = fullAddress;
   }
 
+  assignContextFields(place, feature.properties);
   return place;
+}
+
+function assignContextFields(
+  place: Place,
+  properties: Record<string, unknown>,
+): void {
+  const featureType = firstString(properties.feature_type);
+  if (featureType) {
+    place.featureType = featureType;
+  }
+  if (!isRecord(properties.context)) {
+    return;
+  }
+
+  const context = properties.context;
+  assignOptional(place, "regionName", contextField(context.region, "name"));
+  assignOptional(place, "regionCode", contextField(context.region, "region_code"));
+  assignOptional(
+    place,
+    "regionCodeFull",
+    contextField(context.region, "region_code_full"),
+  );
+  assignOptional(place, "countryName", contextField(context.country, "name"));
+  assignOptional(
+    place,
+    "countryCode",
+    contextField(context.country, "country_code"),
+  );
+  assignOptional(place, "placeName", contextField(context.place, "name"));
+  assignOptional(place, "localityName", contextField(context.locality, "name"));
+  assignOptional(
+    place,
+    "neighborhoodName",
+    contextField(context.neighborhood, "name"),
+  );
+}
+
+function contextField(value: unknown, key: string): string | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  return firstString(value[key]);
+}
+
+function assignOptional(
+  place: Place,
+  key:
+    | "regionName"
+    | "regionCode"
+    | "regionCodeFull"
+    | "countryName"
+    | "countryCode"
+    | "placeName"
+    | "localityName"
+    | "neighborhoodName",
+  value: string | undefined,
+): void {
+  if (value) {
+    place[key] = value;
+  }
 }
 
 function mapDirectionsToRoute(payload: unknown): Route {

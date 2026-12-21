@@ -98,7 +98,7 @@ describe("Mapbox adapter", () => {
     expect(requested).toContain("proximity=-52.7126%2C47.5615");
   });
 
-  it("maps only name, coordinates, and optional fullAddress from geocode", async () => {
+  it("maps Mapbox context fields from geocode", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse({
         type: "FeatureCollection",
@@ -109,7 +109,18 @@ describe("Mapbox adapter", () => {
             properties: {
               name: "Signal Hill",
               full_address: "Signal Hill, Newfoundland and Labrador, Canada",
-              context: { region: { name: "Newfoundland and Labrador" } },
+              feature_type: "poi",
+              context: {
+                region: {
+                  name: "Newfoundland and Labrador",
+                  region_code: "NL",
+                  region_code_full: "CA-NL",
+                },
+                country: { name: "Canada", country_code: "CA" },
+                place: { name: "St. John's" },
+                locality: { name: "St. John's" },
+                neighborhood: { name: "Battery" },
+              },
             },
           },
         ],
@@ -118,13 +129,41 @@ describe("Mapbox adapter", () => {
     const adapter = createAdapter(fetchFn);
     const places = await adapter.geocodePlace("Signal Hill");
 
-    expect(places).toHaveLength(1);
-    expect(Object.keys(places[0] ?? {}).sort()).toEqual([
-      "fullAddress",
-      "latitude",
-      "longitude",
-      "name",
+    expect(places).toEqual([
+      {
+        name: "Signal Hill",
+        longitude: -52.7126,
+        latitude: 47.5615,
+        fullAddress: "Signal Hill, Newfoundland and Labrador, Canada",
+        featureType: "poi",
+        regionName: "Newfoundland and Labrador",
+        regionCode: "NL",
+        regionCodeFull: "CA-NL",
+        countryName: "Canada",
+        countryCode: "CA",
+        placeName: "St. John's",
+        localityName: "St. John's",
+        neighborhoodName: "Battery",
+      },
     ]);
+  });
+
+  it("sends country on a mocked geocode retry and keeps limit=5", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await adapter.geocodePlace(
+      "downtown St. John's, NL",
+      { longitude: -52.7126, latitude: 47.5615 },
+      "CA",
+    );
+
+    const requested = String(fetchFn.mock.calls[0]?.[0]);
+    expect(requested).toContain("limit=5");
+    expect(requested).toContain("country=CA");
+    expect(requested).toContain("proximity=-52.7126%2C47.5615");
   });
 
   it("maps a mocked nearby search success to Place[]", async () => {

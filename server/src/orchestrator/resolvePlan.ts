@@ -1,5 +1,5 @@
 import {
-  choosePlace,
+  lookupNamedPlace,
   type Coordinates,
   type MapboxAdapter,
   type Place,
@@ -75,17 +75,15 @@ export async function resolvePlan(
         arguments: { queryText: seedQuery },
       };
       executedToolCalls.push(seedCall);
-      let seedResult: unknown;
+      let seedPlace: Place | undefined;
       try {
-        seedResult = await registry.run(
-          seedCall.name,
-          seedCall.arguments,
-          context(),
-        );
+        seedPlace = await lookupNamedPlace(adapter, seedQuery);
       } catch {
         throw new OrchestratorError("tool_failed", "A map tool failed");
       }
-      const seedPlace = chooseFromGeocode(seedQuery, seedResult, undefined);
+      if (!seedPlace) {
+        throw unresolvedPlace();
+      }
       rememberPlace(seedQuery, seedPlace);
       proximity = {
         longitude: seedPlace.longitude,
@@ -108,16 +106,18 @@ export async function resolvePlan(
         continue;
       }
 
-      let result: unknown;
+      let namedPlace: Place | undefined;
       try {
-        result = await registry.run(call.name, call.arguments, context());
+        namedPlace = proximity
+          ? await lookupNamedPlace(adapter, call.arguments.queryText, proximity)
+          : await lookupNamedPlace(adapter, call.arguments.queryText);
       } catch {
         throw new OrchestratorError("tool_failed", "A map tool failed");
       }
-      rememberPlace(
-        call.arguments.queryText,
-        chooseFromGeocode(call.arguments.queryText, result, proximity),
-      );
+      if (!namedPlace) {
+        throw unresolvedPlace();
+      }
+      rememberPlace(call.arguments.queryText, namedPlace);
       continue;
     }
 
@@ -206,18 +206,6 @@ export async function resolvePlan(
   };
 }
 
-function chooseFromGeocode(
-  queryText: string,
-  result: unknown,
-  proximity: Coordinates | undefined,
-): Place {
-  const chosen = choosePlace(queryText, requirePlaces(result), proximity);
-  if (!chosen) {
-    throw unresolvedPlace();
-  }
-  return chosen;
-}
-
 function resolveNamedPlace(
   queryText: string,
   geocoded: Map<string, Place>,
@@ -275,19 +263,6 @@ function matchNearbyPlace(
     return "ambiguous";
   }
   return matches[0]?.place;
-}
-
-function requirePlaces(result: unknown): Place[] {
-  if (!Array.isArray(result)) {
-    throw unresolvedPlace();
-  }
-  const places: Place[] = [];
-  for (const item of result) {
-    if (isPlace(item)) {
-      places.push(item);
-    }
-  }
-  return places;
 }
 
 function requirePlace(result: unknown): Place {

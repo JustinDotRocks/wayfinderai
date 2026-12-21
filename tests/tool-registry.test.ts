@@ -44,6 +44,10 @@ const signalHillCa: Place = {
   longitude: -118.167,
   latitude: 33.804,
   fullAddress: "Signal Hill, California, United States",
+  regionName: "California",
+  regionCode: "CA",
+  countryName: "United States",
+  countryCode: "US",
 };
 
 const signalHillNl: Place = {
@@ -51,6 +55,33 @@ const signalHillNl: Place = {
   longitude: -52.6814,
   latitude: 47.5707,
   fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "St. John's",
+};
+
+const saintJohnsPlaceNy: Place = {
+  name: "Saint Johns Place",
+  longitude: -73.95,
+  latitude: 40.67,
+  regionName: "New York",
+  regionCode: "NY",
+  countryName: "United States",
+  countryCode: "US",
+};
+
+const stJohnsNl: Place = {
+  name: "St. John's",
+  longitude: -52.7126,
+  latitude: 47.5615,
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "St. John's",
 };
 
 function geocodeFirstArgs(adapter: MapboxAdapter): string[] {
@@ -530,5 +561,54 @@ describe("tool registry", () => {
 
     expect(adapter.geocodePlace).not.toHaveBeenCalled();
     expect(adapter.computeRoute).not.toHaveBeenCalled();
+  });
+
+  it("retries a downtown coordinate fallback with locality country and caches the original query", async () => {
+    const adapter = createMockAdapter({
+      geocodePlace: vi.fn(async (query: string, _proximity, country) => {
+        const key = query.trim().toLowerCase();
+        if (key === "downtown st. john's, nl" && !country) {
+          return [saintJohnsPlaceNy];
+        }
+        if (key === "st. john's, nl") {
+          return [stJohnsNl];
+        }
+        if (key === "downtown st. john's, nl" && country === "CA") {
+          return [stJohnsNl];
+        }
+        return [signalHillNl];
+      }),
+    });
+    const registry = createToolRegistry(adapter);
+    const placeCache: Record<string, { longitude: number; latitude: number }> =
+      {};
+
+    await expect(
+      registry.run(
+        "computeRoute",
+        {
+          queryTexts: ["downtown St. John's, NL", "Signal Hill, St. John's, NL"],
+        },
+        { placeCache },
+      ),
+    ).resolves.toBe(route);
+
+    expect(placeCache["downtown st. john's, nl"]).toEqual({
+      longitude: stJohnsNl.longitude,
+      latitude: stJohnsNl.latitude,
+    });
+    expect(adapter.geocodePlace).toHaveBeenCalledWith(
+      "downtown St. John's, NL",
+      { longitude: stJohnsNl.longitude, latitude: stJohnsNl.latitude },
+      "CA",
+    );
+
+    vi.mocked(adapter.geocodePlace).mockClear();
+    await registry.run(
+      "searchNearbyPlaces",
+      { queryText: "grocery", nearQueryText: "downtown St. John's, NL" },
+      { placeCache },
+    );
+    expect(adapter.geocodePlace).not.toHaveBeenCalled();
   });
 });

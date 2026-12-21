@@ -1,4 +1,5 @@
 export { choosePlace } from "./choosePlace.js";
+export { lookupNamedPlace } from "./lookupNamedPlace.js";
 export { createMapboxAdapter } from "./mapbox.js";
 export {
   MapboxAdapterError,
