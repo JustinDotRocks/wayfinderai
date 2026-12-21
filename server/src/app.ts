@@ -3,6 +3,7 @@ import { sessionMiddleware } from "./middleware/session.js";
 import { healthRouter } from "./routes/health.js";
 import { createPlanRouter, type PlanRouteDeps } from "./routes/plan.js";
 import { sessionRouter } from "./routes/session.js";
+import { tripsRouter } from "./routes/trips.js";
 
 export type CreateAppDeps = PlanRouteDeps;
 
@@ -13,5 +14,6 @@ export function createApp(deps: CreateAppDeps = {}) {
   app.use(sessionMiddleware);
   app.use(sessionRouter);
   app.use(createPlanRouter(deps));
+  app.use(tripsRouter);
   return app;
 }
