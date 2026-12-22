@@ -8,6 +8,7 @@ import {
   MapboxAdapterError,
   municipalityName,
   namesMunicipality,
+  normalizePlaceText,
   PLAN_REVERSE_BUDGET,
   PlaceClarificationError,
   verifyPlaceGeographyOrKeep,
@@ -193,6 +194,54 @@ export async function resolvePlan(
       state,
       currentLocation,
     );
+    const fallbackToGpsMunicipality = async (
+      lookup: PlaceChoice,
+    ): Promise<PlaceChoice> => {
+      if (
+        originLookup ||
+        lookup.status !== "clarification" ||
+        lookup.noActiveMunicipalityMatch !== true ||
+        !currentLocation ||
+        state.manualArea ||
+        state.startingAddressArea ||
+        isQualifiedQuery(queryText) ||
+        !state.originArea?.municipality
+      ) {
+        return lookup;
+      }
+      try {
+        await ensureGpsGeography();
+      } catch {
+        return lookup;
+      }
+      const gpsMunicipality = state.gpsArea?.municipality;
+      const originMunicipality = state.originArea?.municipality;
+      if (
+        !gpsMunicipality ||
+        !originMunicipality ||
+        gpsMunicipality.trim().toLowerCase() ===
+          originMunicipality.trim().toLowerCase()
+      ) {
+        return lookup;
+      }
+      const retry = await lookupNamedPlace(adapter, queryText, proximity, {
+        reverse: state.reverse,
+        existingPlaces: places,
+        activeArea: state.gpsArea,
+      });
+      if (retry.status !== "resolved") {
+        return lookup;
+      }
+      const retryMunicipality = municipalityName(retry.place);
+      if (
+        !retryMunicipality ||
+        normalizePlaceText(retryMunicipality) !==
+          normalizePlaceText(gpsMunicipality)
+      ) {
+        return lookup;
+      }
+      return retry;
+    };
     let namedLookup: PlaceChoice;
     if (needsGps && state.gpsLookupDone) {
       namedLookup = await lookupNamedPlace(
@@ -218,6 +267,7 @@ export async function resolvePlan(
         );
       }
     }
+    namedLookup = await fallbackToGpsMunicipality(namedLookup);
     if (namedLookup.status === "clarification") {
       return toPlanClarification(namedLookup);
     }
