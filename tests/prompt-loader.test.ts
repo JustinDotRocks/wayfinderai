@@ -39,6 +39,15 @@ describe("planner prompt loader", () => {
     }
   });
 
+  it("keeps personalized live-request and local-landmark examples out of the production prompt", () => {
+    const prompt = readPlannerV1();
+    expect(prompt).not.toMatch(/manuels river/i);
+    expect(prompt).not.toMatch(/signal hill/i);
+    expect(prompt).not.toMatch(/harbourview hotel/i);
+    expect(prompt).not.toMatch(/downtown st\.?\s*john/i);
+    expect(prompt).not.toMatch(/conception bay south/i);
+  });
+
   it("rejects an invalid version before reading a file", () => {
     expect(() => loadPlannerPrompt("../planner_v1")).toThrow(PlannerPromptError);
 

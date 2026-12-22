@@ -1,8 +1,10 @@
 import {
   lookupNamedPlace,
+  PlaceClarificationError,
   type Coordinates,
   type MapboxAdapter,
   type Place,
+  type PlaceChoice,
   type Route,
 } from "../maps/index.js";
 import { createToolRegistry, type ToolContext } from "../tools/index.js";
@@ -27,6 +29,16 @@ export type PlannedDraft = {
   route: Route;
 };
 
+export type PlanClarification = {
+  status: "clarification";
+  clarification: {
+    question: string;
+    options: string[];
+  };
+};
+
+export type PlanResolution = PlannedDraft | PlanClarification;
+
 type NearbyHit = {
   queryText: string;
   nearQueryText: string;
@@ -39,7 +51,7 @@ export async function resolvePlan(
   currentLocation?: Coordinates,
   executedToolCalls: TripPlan["proposedToolCalls"] = [],
   startingAddress?: string,
-): Promise<PlannedDraft> {
+): Promise<PlanResolution> {
   const registry = createToolRegistry(adapter);
   const placeCache: Record<string, Coordinates> = {};
   const geocoded = new Map<string, Place>();
@@ -75,19 +87,19 @@ export async function resolvePlan(
         arguments: { queryText: seedQuery },
       };
       executedToolCalls.push(seedCall);
-      let seedPlace: Place | undefined;
+      let seedLookup: PlaceChoice;
       try {
-        seedPlace = await lookupNamedPlace(adapter, seedQuery);
-      } catch {
-        throw new OrchestratorError("tool_failed", "A map tool failed");
+        seedLookup = await lookupNamedPlace(adapter, seedQuery);
+      } catch (error) {
+        return clarificationOrThrow(error);
       }
-      if (!seedPlace) {
-        throw unresolvedPlace();
+      if (seedLookup.status === "clarification") {
+        return toPlanClarification(seedLookup);
       }
-      rememberPlace(seedQuery, seedPlace);
+      rememberPlace(seedQuery, seedLookup.place);
       proximity = {
-        longitude: seedPlace.longitude,
-        latitude: seedPlace.latitude,
+        longitude: seedLookup.place.longitude,
+        latitude: seedLookup.place.latitude,
       };
     }
   }
@@ -106,26 +118,26 @@ export async function resolvePlan(
         continue;
       }
 
-      let namedPlace: Place | undefined;
+      let namedLookup: PlaceChoice;
       try {
-        namedPlace = proximity
+        namedLookup = proximity
           ? await lookupNamedPlace(adapter, call.arguments.queryText, proximity)
           : await lookupNamedPlace(adapter, call.arguments.queryText);
-      } catch {
-        throw new OrchestratorError("tool_failed", "A map tool failed");
+      } catch (error) {
+        return clarificationOrThrow(error);
       }
-      if (!namedPlace) {
-        throw unresolvedPlace();
+      if (namedLookup.status === "clarification") {
+        return toPlanClarification(namedLookup);
       }
-      rememberPlace(call.arguments.queryText, namedPlace);
+      rememberPlace(call.arguments.queryText, namedLookup.place);
       continue;
     }
 
     let result: unknown;
     try {
       result = await registry.run(call.name, call.arguments, context());
-    } catch {
-      throw new OrchestratorError("tool_failed", "A map tool failed");
+    } catch (error) {
+      return clarificationOrThrow(error);
     }
     nearby.push({
       queryText: call.arguments.queryText,
@@ -192,8 +204,8 @@ export async function resolvePlan(
       ...context(),
       resolvedPlaces,
     });
-  } catch {
-    throw new OrchestratorError("tool_failed", "A map tool failed");
+  } catch (error) {
+    return clarificationOrThrow(error);
   }
 
   return {
@@ -203,6 +215,31 @@ export async function resolvePlan(
     destination,
     stops,
     route: requireRoute(routeResult),
+  };
+}
+
+function clarificationOrThrow(error: unknown): PlanClarification {
+  if (error instanceof PlaceClarificationError) {
+    return {
+      status: "clarification",
+      clarification: {
+        question: error.question,
+        options: error.options,
+      },
+    };
+  }
+  throw new OrchestratorError("tool_failed", "A map tool failed");
+}
+
+function toPlanClarification(
+  lookup: Extract<PlaceChoice, { status: "clarification" }>,
+): PlanClarification {
+  return {
+    status: "clarification",
+    clarification: {
+      question: lookup.question,
+      options: lookup.options,
+    },
   };
 }
 

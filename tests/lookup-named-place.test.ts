@@ -3,6 +3,7 @@ import {
   lookupNamedPlace,
   type MapboxAdapter,
   type Place,
+  type PlaceChoice,
   type Route,
 } from "../server/src/maps/index.ts";
 
@@ -24,19 +25,10 @@ const newfoundlandContext = {
   placeName: "St. John's",
 };
 
-const stJohnsNl: Place = {
-  name: "St. John's",
-  longitude: -52.7126,
-  latitude: 47.5615,
-  fullAddress: "St. John's, Newfoundland and Labrador, Canada",
-  featureType: "place",
-  ...newfoundlandContext,
-};
-
-const downtownNeighborhoodNl: Place = {
-  name: "Downtown",
-  longitude: -52.712,
-  latitude: 47.561,
+const downtownNamedCityNl: Place = {
+  name: "Downtown St. John's",
+  longitude: -52.711,
+  latitude: 47.562,
   featureType: "neighborhood",
   ...newfoundlandContext,
 };
@@ -50,10 +42,22 @@ const signalHillNl: Place = {
   ...newfoundlandContext,
 };
 
-const manuelsRiverPoi: Place = {
-  name: "Manuels River Hibernia Interpretation Centre",
-  longitude: -52.948,
+const manuelsRiver: Place = {
+  name: "Manuels River",
+  longitude: -52.951,
   latitude: 47.527,
+  featureType: "poi",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "Conception Bay South",
+};
+
+const manuelsRiverLinearPark: Place = {
+  name: "Manuels River Linear Park",
+  longitude: -52.946,
+  latitude: 47.521,
   featureType: "poi",
   regionName: "Newfoundland and Labrador",
   regionCode: "NL",
@@ -100,26 +104,40 @@ function createMockAdapter(
   };
 }
 
+function resolvedPlace(result: PlaceChoice): Place {
+  expect(result.status).toBe("resolved");
+  if (result.status !== "resolved") {
+    throw new Error("Expected a resolved place");
+  }
+  return result.place;
+}
+
 describe("lookupNamedPlace", () => {
-  it("resolves downtown St. John's from one Search Box lookup", async () => {
+  it("resolves downtown St. John's from one Search Box lookup of an exact name", async () => {
     const adapter = createMockAdapter(async () => [
       saintJohnsStreet,
-      downtownNeighborhoodNl,
+      downtownNamedCityNl,
     ]);
 
     await expect(
       lookupNamedPlace(adapter, "downtown St. John's"),
-    ).resolves.toEqual(downtownNeighborhoodNl);
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
     expect(adapter.geocodePlace).toHaveBeenCalledWith("downtown St. John's");
   });
 
   it("keeps caller proximity on the single named lookup", async () => {
-    const adapter = createMockAdapter(async () => [stJohnsNl]);
+    const adapter = createMockAdapter(async () => [downtownNamedCityNl]);
 
     await expect(
       lookupNamedPlace(adapter, "downtown St. John's, NL", gpsFix),
-    ).resolves.toEqual(stJohnsNl);
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
     expect(adapter.geocodePlace).toHaveBeenCalledWith(
       "downtown St. John's, NL",
@@ -128,20 +146,25 @@ describe("lookupNamedPlace", () => {
   });
 
   it("does not choose Signal Hill for a downtown query", async () => {
-    const adapter = createMockAdapter(async () => [signalHillNl, stJohnsNl]);
+    const adapter = createMockAdapter(async () => [
+      signalHillNl,
+      downtownNamedCityNl,
+    ]);
 
     await expect(
       lookupNamedPlace(adapter, "downtown St. John's, NL"),
-    ).resolves.toEqual(stJohnsNl);
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
   });
 
-  it("returns undefined when a downtown lookup yields only Signal Hill", async () => {
+  it("returns clarification when a downtown lookup yields only Signal Hill", async () => {
     const adapter = createMockAdapter(async () => [signalHillNl]);
 
-    await expect(
-      lookupNamedPlace(adapter, "downtown St. John's, NL"),
-    ).resolves.toBeUndefined();
+    const result = await lookupNamedPlace(adapter, "downtown St. John's, NL");
+    expect(result.status).toBe("clarification");
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
   });
 
@@ -150,7 +173,10 @@ describe("lookupNamedPlace", () => {
 
     await expect(
       lookupNamedPlace(adapter, "Signal Hill, St. John's, NL"),
-    ).resolves.toEqual(signalHillNl);
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: signalHillNl,
+    });
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
     expect(adapter.geocodePlace).toHaveBeenCalledWith(
       "Signal Hill, St. John's, NL",
@@ -160,41 +186,61 @@ describe("lookupNamedPlace", () => {
   it("does not choose Riverside Avenue for Manuels River", async () => {
     const adapter = createMockAdapter(async () => [
       riversideAvenue,
-      manuelsRiverPoi,
+      manuelsRiver,
     ]);
 
-    await expect(
-      lookupNamedPlace(
-        adapter,
-        "Manuels River, Conception Bay South, Newfoundland",
+    expect(
+      resolvedPlace(
+        await lookupNamedPlace(
+          adapter,
+          "Manuels River, Conception Bay South, Newfoundland",
+        ),
       ),
-    ).resolves.toEqual(manuelsRiverPoi);
+    ).toEqual(manuelsRiver);
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+  });
+
+  it("returns clarification for a partial-only longer Manuels River name", async () => {
+    const adapter = createMockAdapter(async () => [
+      riversideAvenue,
+      manuelsRiverLinearPark,
+    ]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "Manuels River, Conception Bay South, Newfoundland",
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.options.join(" ")).not.toContain("Riverside Avenue");
+    }
   });
 
   it("does not choose Saint Johns Street or St. John's Airport for downtown St. John's", async () => {
     const adapter = createMockAdapter(async () => [
       saintJohnsStreet,
       stJohnsAirport,
-      downtownNeighborhoodNl,
+      downtownNamedCityNl,
     ]);
 
     await expect(
       lookupNamedPlace(adapter, "downtown St. John's"),
-    ).resolves.toEqual(downtownNeighborhoodNl);
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
   });
 
-  it("returns undefined when Search Box has no matching place", async () => {
+  it("returns clarification when Search Box has no matching place", async () => {
     const adapter = createMockAdapter(async () => [
       riversideAvenue,
       saintJohnsStreet,
     ]);
 
-    await expect(
-      lookupNamedPlace(
-        adapter,
-        "Manuels River, Conception Bay South, Newfoundland",
-      ),
-    ).resolves.toBeUndefined();
+    const result = await lookupNamedPlace(
+      adapter,
+      "Manuels River, Conception Bay South, Newfoundland",
+    );
+    expect(result.status).toBe("clarification");
   });
 });

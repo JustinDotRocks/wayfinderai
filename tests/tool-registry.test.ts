@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   MapboxAdapterError,
+  PlaceClarificationError,
   type MapboxAdapter,
   type Place,
   type Route,
@@ -73,10 +74,10 @@ const saintJohnsPlaceNy: Place = {
   countryCode: "US",
 };
 
-const downtownNeighborhoodNl: Place = {
-  name: "Downtown",
-  longitude: -52.712,
-  latitude: 47.561,
+const downtownNamedCityNl: Place = {
+  name: "Downtown St. John's",
+  longitude: -52.711,
+  latitude: 47.562,
   featureType: "neighborhood",
   regionName: "Newfoundland and Labrador",
   regionCode: "NL",
@@ -297,7 +298,7 @@ describe("tool registry", () => {
     expect(adapter.computeRoute).not.toHaveBeenCalled();
   });
 
-  it("fails a geocode miss without calling nearby search or directions", async () => {
+  it("asks for clarification on a named lookup miss without calling nearby search or directions", async () => {
     const adapter = createMockAdapter({
       geocodePlace: vi.fn(async () => []),
     });
@@ -308,12 +309,12 @@ describe("tool registry", () => {
         queryText: "grocery",
         nearQueryText: "Nowhereville",
       }),
-    ).rejects.toMatchObject({ code: "place_not_found" });
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
     await expect(
       registry.run("computeRoute", {
         queryTexts: ["Nowhereville", "Signal Hill"],
       }),
-    ).rejects.toMatchObject({ code: "place_not_found" });
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
 
     expect(adapter.searchNearbyPlaces).not.toHaveBeenCalled();
     expect(adapter.computeRoute).not.toHaveBeenCalled();
@@ -456,7 +457,7 @@ describe("tool registry", () => {
     });
   });
 
-  it("geocodes a placeCache miss with proximity, candidate choice, and cache write", async () => {
+  it("clarifies a placeCache miss with two same-name landmarks and does not search nearby", async () => {
     const adapter = createMockAdapter({
       geocodePlace: vi.fn(async () => [signalHillCa, signalHillNl]),
     });
@@ -470,9 +471,31 @@ describe("tool registry", () => {
         { queryText: "grocery", nearQueryText: "Signal Hill" },
         { proximity: gpsFix, placeCache },
       ),
-    ).resolves.toEqual([grocery]);
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
 
     expect(adapter.geocodePlace).toHaveBeenCalledWith("Signal Hill", gpsFix);
+    expect(placeCache["signal hill"]).toBeUndefined();
+    expect(adapter.searchNearbyPlaces).not.toHaveBeenCalled();
+  });
+
+  it("resolves a unique exact nearby anchor and still takes the first nearby hit", async () => {
+    const nearby = [grocery, harbourview];
+    const adapter = createMockAdapter({
+      geocodePlace: vi.fn(async () => [signalHillNl]),
+      searchNearbyPlaces: vi.fn(async () => nearby),
+    });
+    const registry = createToolRegistry(adapter);
+    const placeCache: Record<string, { longitude: number; latitude: number }> =
+      {};
+
+    await expect(
+      registry.run(
+        "searchNearbyPlaces",
+        { queryText: "grocery", nearQueryText: "Signal Hill" },
+        { proximity: gpsFix, placeCache },
+      ),
+    ).resolves.toBe(nearby);
+
     expect(placeCache["signal hill"]).toEqual({
       longitude: signalHillNl.longitude,
       latitude: signalHillNl.latitude,
@@ -484,7 +507,7 @@ describe("tool registry", () => {
     });
   });
 
-  it("uses candidate choice for computeRoute fallback when resolvedPlaces is unset", async () => {
+  it("clarifies computeRoute fallback when two same-name landmarks remain", async () => {
     const adapter = createMockAdapter({
       geocodePlace: vi.fn(async (query: string) => {
         if (query === "Harbourview Hotel") {
@@ -501,38 +524,9 @@ describe("tool registry", () => {
         { queryTexts: ["Harbourview Hotel", "Signal Hill"] },
         { proximity: gpsFix },
       ),
-    ).resolves.toBe(route);
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
 
-    expect(adapter.computeRoute).toHaveBeenCalledWith([
-      {
-        longitude: harbourview.longitude,
-        latitude: harbourview.latitude,
-      },
-      { longitude: signalHillNl.longitude, latitude: signalHillNl.latitude },
-    ]);
-  });
-
-  it("uses candidate choice for nearQueryText and still takes the first nearby hit", async () => {
-    const nearby = [grocery, harbourview];
-    const adapter = createMockAdapter({
-      geocodePlace: vi.fn(async () => [signalHillCa, signalHillNl]),
-      searchNearbyPlaces: vi.fn(async () => nearby),
-    });
-    const registry = createToolRegistry(adapter);
-
-    await expect(
-      registry.run(
-        "searchNearbyPlaces",
-        { queryText: "grocery", nearQueryText: "Signal Hill" },
-        { proximity: gpsFix },
-      ),
-    ).resolves.toBe(nearby);
-
-    expect(adapter.searchNearbyPlaces).toHaveBeenCalledWith({
-      query: "grocery",
-      longitude: signalHillNl.longitude,
-      latitude: signalHillNl.latitude,
-    });
+    expect(adapter.computeRoute).not.toHaveBeenCalled();
   });
 
   it("throws place_not_found when resolvedPlaces is set and a query is missing", async () => {
@@ -569,7 +563,7 @@ describe("tool registry", () => {
       geocodePlace: vi.fn(async (query: string) => {
         const key = query.trim().toLowerCase();
         if (key === "downtown st. john's, nl") {
-          return [saintJohnsPlaceNy, downtownNeighborhoodNl];
+          return [saintJohnsPlaceNy, downtownNamedCityNl];
         }
         return [signalHillNl];
       }),
@@ -589,8 +583,8 @@ describe("tool registry", () => {
     ).resolves.toBe(route);
 
     expect(placeCache["downtown st. john's, nl"]).toEqual({
-      longitude: downtownNeighborhoodNl.longitude,
-      latitude: downtownNeighborhoodNl.latitude,
+      longitude: downtownNamedCityNl.longitude,
+      latitude: downtownNamedCityNl.latitude,
     });
     expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
     expect(adapter.geocodePlace).toHaveBeenNthCalledWith(

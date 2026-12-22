@@ -174,6 +174,11 @@ function mapFeatureToPlace(feature: unknown): Place | undefined {
     latitude: coordinates[1],
   };
 
+  const mapboxId = firstString(feature.properties.mapbox_id);
+  if (mapboxId) {
+    place.mapboxId = mapboxId;
+  }
+
   const fullAddress = firstString(
     feature.properties.full_address,
     feature.properties.place_formatted,
@@ -213,9 +218,7 @@ function assignContextFields(
     contextField(context.country, "country_code"),
   );
   assignOptional(place, "placeName", contextField(context.place, "name"));
-  assignOptional(place, "placeId", contextField(context.place, "id"));
   assignOptional(place, "localityName", contextField(context.locality, "name"));
-  assignOptional(place, "localityId", contextField(context.locality, "id"));
   assignOptional(
     place,
     "neighborhoodName",
@@ -242,9 +245,7 @@ function assignOptional(
     | "placeName"
     | "localityName"
     | "neighborhoodName"
-    | "districtName"
-    | "placeId"
-    | "localityId",
+    | "districtName",
   value: string | undefined,
 ): void {
   if (value) {

@@ -4,6 +4,7 @@ export type Place = {
   name: string;
   longitude: number;
   latitude: number;
+  mapboxId?: string;
   fullAddress?: string;
   regionName?: string;
   regionCode?: string;
@@ -14,8 +15,6 @@ export type Place = {
   localityName?: string;
   neighborhoodName?: string;
   districtName?: string;
-  placeId?: string;
-  localityId?: string;
   featureType?: string;
 };
 
@@ -38,6 +37,26 @@ export class MapboxAdapterError extends Error {
     if (status !== undefined) {
       this.status = status;
     }
+  }
+}
+
+export type PlaceChoice =
+  | { status: "resolved"; place: Place }
+  | {
+      status: "clarification";
+      question: string;
+      options: string[];
+    };
+
+export class PlaceClarificationError extends Error {
+  readonly question: string;
+  readonly options: string[];
+
+  constructor(question: string, options: string[]) {
+    super(question);
+    this.name = "PlaceClarificationError";
+    this.question = question;
+    this.options = options;
   }
 }
 

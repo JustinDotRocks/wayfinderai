@@ -118,6 +118,7 @@ describe("Mapbox adapter", () => {
             geometry: { type: "Point", coordinates: [-52.7126, 47.5615] },
             properties: {
               name: "Signal Hill",
+              mapbox_id: "poi.signal-hill",
               full_address: "Signal Hill, Newfoundland and Labrador, Canada",
               feature_type: "poi",
               context: {
@@ -145,6 +146,7 @@ describe("Mapbox adapter", () => {
         name: "Signal Hill",
         longitude: -52.7126,
         latitude: 47.5615,
+        mapboxId: "poi.signal-hill",
         fullAddress: "Signal Hill, Newfoundland and Labrador, Canada",
         featureType: "poi",
         regionName: "Newfoundland and Labrador",
@@ -153,9 +155,7 @@ describe("Mapbox adapter", () => {
         countryName: "Canada",
         countryCode: "CA",
         placeName: "St. John's",
-        placeId: "place.st-johns",
         localityName: "St. John's",
-        localityId: "locality.st-johns",
         neighborhoodName: "Battery",
         districtName: "St. John's",
       },

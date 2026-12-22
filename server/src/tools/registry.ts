@@ -1,6 +1,7 @@
 import type { ZodType } from "zod";
 import {
   lookupNamedPlace,
+  PlaceClarificationError,
   type Coordinates,
   type MapboxAdapter,
 } from "../maps/index.js";
@@ -130,15 +131,13 @@ async function resolveCoordinates(
     return cached;
   }
 
-  const place = context?.proximity
+  const lookup = context?.proximity
     ? await lookupNamedPlace(adapter, queryText, context.proximity)
     : await lookupNamedPlace(adapter, queryText);
-  if (!place) {
-    throw new ToolRegistryError(
-      "place_not_found",
-      "No place found for the given query",
-    );
+  if (lookup.status === "clarification") {
+    throw new PlaceClarificationError(lookup.question, lookup.options);
   }
+  const place = lookup.place;
   const coordinates = {
     longitude: place.longitude,
     latitude: place.latitude,

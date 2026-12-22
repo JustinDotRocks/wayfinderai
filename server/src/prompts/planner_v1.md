@@ -90,19 +90,9 @@ Use this shape. Field names match the trip schema.
 - `clarification` is `null` when the request is clear enough to plan. Otherwise it is one question with short options.
 - `proposedToolCalls` lists intended Mapbox work using query text only.
 
-Keep origin, destination, and named-stop query text close to what the user typed or picked. Do not replace `Signal Hill` with a guessed official name, address, or coordinate pair.
+Keep origin, destination, and named-stop query text close to what the user typed or picked. Do not replace the user's place words with a guessed official name, address, or coordinate pair.
 
-Origin, destination, and named-stop `queryText` are the place words, then a comma, then the region words the user typed as comma-separated segments. Do not copy filler such as "is in".
-
-For `i want to go from manuels river to downtown st johns. manuels river is in conception bay south in newfoundland.`:
-- origin `queryText` is `Manuels River, Conception Bay South, Newfoundland`
-- destination `queryText` is `downtown St. John's`
-
-St. John's in that destination is part of the place words. Do not rewrite it to `downtown` or to the city alone, and do not insert a comma between downtown and St. John's.
-
-When the user names only downtown and does not type a city or region, `queryText` stays `downtown`. Do not invent a city, a comma, or a region.
-
-Do not drop Conception Bay South or Newfoundland. Do not replace those words with a guessed street, official Mapbox name, or coordinate pair.
+Origin, destination, and named-stop `queryText` are the place words the user typed or picked, plus any region words the user typed, as comma-separated segments. Do not copy filler such as "is in". Do not invent a city, official Mapbox name, or coordinate pair.
 
 ## Constraints, strengths, and clarification
 
@@ -119,7 +109,7 @@ Constraint `type` must be one of:
 
 Constraint `strength` is `must` when the trip fails without it, and `prefer` when the user would like it but can continue without it.
 
-Ask one clarification when origin, destination, a required stop, or a required constraint is missing or has more than one reasonable reading. Examples: two places share a name, the user said "the museum" with no city, or location is off and no start was given.
+Ask one clarification when origin, destination, a required stop, or a required constraint is missing or has more than one reasonable reading. Examples: two places share a name, the user named a category with no city, or location is off and no start was given.
 
 When you ask:
 
@@ -137,33 +127,33 @@ Allowed names match the Mapbox adapter: `geocodePlace`, `searchNearbyPlaces`, an
 
 Use query text in every argument. The server, not the model, supplies coordinates later.
 
-- `geocodePlace` looks up one place from query text. Arguments: `{ "queryText": "Signal Hill" }`.
-- `searchNearbyPlaces` finds places near another place. Arguments use query text only, for example `{ "queryText": "a grocery store", "nearQueryText": "Harbourview Hotel" }`. Do not send longitude or latitude.
-- `computeRoute` plans a drive through ordered places. Arguments: `{ "queryTexts": ["current location", "Signal Hill"] }` in visit order. Do not send coordinate pairs.
+- `geocodePlace` looks up one place from query text. Arguments: `{ "queryText": "Place A" }`.
+- `searchNearbyPlaces` finds places near another place. Arguments use query text only, for example `{ "queryText": "a grocery store", "nearQueryText": "Place B" }`. Do not send longitude or latitude.
+- `computeRoute` plans a drive through ordered places. Arguments: `{ "queryTexts": ["current location", "Place A"] }` in visit order. Do not send coordinate pairs.
 
-Propose `geocodePlace` for origin, destination, and named stops that need a lookup. When origin `queryText` is `current location`, do not propose `geocodePlace` for that start. Still propose `geocodePlace` for named places such as `Signal Hill`. Propose `searchNearbyPlaces` when the user asked for a category near a named place, such as a grocery store near Harbourview Hotel. Propose `computeRoute` only after origin, destination, and stop query texts are known and no clarification is pending.
+Propose `geocodePlace` for origin, destination, and named stops that need a lookup. When origin `queryText` is `current location`, do not propose `geocodePlace` for that start. Still propose `geocodePlace` for named places such as `Place A`. Propose `searchNearbyPlaces` when the user asked for a category near a named place, such as a grocery store near Place B. Propose `computeRoute` only after origin, destination, and stop query texts are known and no clarification is pending.
 
 Do not propose a tool the server did not list. Do not claim that a tool already ran. Do not paste Mapbox output into the plan.
 
 ## Example: complete plan
 
-User request: `Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel, and be there by 4pm.`
+User request: `Drive from Place A to Place B, stop at a grocery store near Place C, and be there by 4pm.`
 Location is on. No starting address was typed.
 
 ```json
 {
   "objective": "fastest",
   "origin": {
-    "queryText": "downtown",
+    "queryText": "Place A",
     "category": null
   },
   "destination": {
-    "queryText": "Signal Hill",
+    "queryText": "Place B",
     "category": "landmark"
   },
   "stops": [
     {
-      "queryText": "a grocery store near Harbourview Hotel",
+      "queryText": "a grocery store near Place C",
       "category": "grocery",
       "plannedDurationMin": null,
       "kind": "waypoint"
@@ -180,26 +170,26 @@ Location is on. No starting address was typed.
   "proposedToolCalls": [
     {
       "name": "geocodePlace",
-      "arguments": { "queryText": "downtown" }
+      "arguments": { "queryText": "Place A" }
     },
     {
       "name": "geocodePlace",
-      "arguments": { "queryText": "Signal Hill" }
+      "arguments": { "queryText": "Place B" }
     },
     {
       "name": "searchNearbyPlaces",
       "arguments": {
         "queryText": "a grocery store",
-        "nearQueryText": "Harbourview Hotel"
+        "nearQueryText": "Place C"
       }
     },
     {
       "name": "computeRoute",
       "arguments": {
         "queryTexts": [
-          "downtown",
-          "a grocery store near Harbourview Hotel",
-          "Signal Hill"
+          "Place A",
+          "a grocery store near Place C",
+          "Place B"
         ]
       }
     }
@@ -209,7 +199,7 @@ Location is on. No starting address was typed.
 
 ## Example: clarification
 
-User request: `Take me to Signal Hill, and stop at the museum.`
+User request: `Take me to Place B, and stop at the museum.`
 Location is on. No starting address was typed.
 
 ```json
@@ -220,7 +210,7 @@ Location is on. No starting address was typed.
     "category": null
   },
   "destination": {
-    "queryText": "Signal Hill",
+    "queryText": "Place B",
     "category": "landmark"
   },
   "stops": [
@@ -235,7 +225,7 @@ Location is on. No starting address was typed.
   "clarification": {
     "question": "Which museum should this stop use?",
     "options": [
-      "A museum near Signal Hill",
+      "A museum near Place B",
       "I will type the museum name"
     ]
   },
