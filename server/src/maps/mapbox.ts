@@ -7,6 +7,7 @@ import {
   type MapboxAdapter,
   type Place,
   type Route,
+  type RouteLeg,
 } from "./types.js";
 
 const MAPBOX_ORIGIN = "https://api.mapbox.com";
@@ -480,11 +481,41 @@ function mapDirectionsToRoute(payload: unknown): Route {
     geometry.push({ longitude: pair[0], latitude: pair[1] });
   }
 
-  return {
+  const mapped: Route = {
     distanceMeters: distance,
     durationSeconds: duration,
     geometry,
   };
+  const legs = mapRouteLegs(route.legs);
+  if (legs) {
+    mapped.legs = legs;
+  }
+  return mapped;
+}
+
+function mapRouteLegs(value: unknown): RouteLeg[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const legs: RouteLeg[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.distance !== "number" ||
+      typeof entry.duration !== "number" ||
+      !Number.isFinite(entry.distance) ||
+      !Number.isFinite(entry.duration) ||
+      entry.distance < 0 ||
+      entry.duration < 0
+    ) {
+      return undefined;
+    }
+    legs.push({
+      distanceMeters: entry.distance,
+      durationSeconds: entry.duration,
+    });
+  }
+  return legs;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

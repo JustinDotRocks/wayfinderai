@@ -673,7 +673,17 @@ function isRoute(value: unknown): value is Route {
         isRecord(point) &&
         isFiniteNumber(point.longitude) &&
         isFiniteNumber(point.latitude),
-    )
+    ) &&
+    (value.legs === undefined ||
+      (Array.isArray(value.legs) &&
+        value.legs.every(
+          (leg) =>
+            isRecord(leg) &&
+            isFiniteNumber(leg.distanceMeters) &&
+            leg.distanceMeters >= 0 &&
+            isFiniteNumber(leg.durationSeconds) &&
+            leg.durationSeconds >= 0,
+        )))
   );
 }
 

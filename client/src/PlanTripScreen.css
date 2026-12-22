@@ -49,12 +49,14 @@
 
 .plan-clarification p,
 .plan-clarification ul,
-.draft-stops {
+.draft-stops,
+.draft-legs {
   margin: 0;
 }
 
 .plan-clarification ul,
-.draft-stops {
+.draft-stops,
+.draft-legs {
   padding-left: 1.25rem;
 }
 
