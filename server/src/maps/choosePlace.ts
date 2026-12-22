@@ -334,12 +334,15 @@ function normalizedField(value: string | undefined): string | undefined {
 }
 
 function streetAddress(place: Place): string | undefined {
-  if (isStreetOrAddress(place) || looksLikeStreetAddress(place.name)) {
+  if (isStreetOrAddress(place)) {
     return normalizedStreet(place.name);
   }
   const firstSegment = place.fullAddress?.split(",")[0];
   if (firstSegment && looksLikeStreetAddress(firstSegment)) {
     return normalizedStreet(firstSegment);
+  }
+  if (place.featureType === undefined && looksLikeStreetAddress(place.name)) {
+    return normalizedStreet(place.name);
   }
   return undefined;
 }

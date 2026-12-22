@@ -916,6 +916,66 @@ describe("choosePlace", () => {
     ).toBe(true);
   });
 
+  it("keeps digit-leading same-name POIs with different street addresses separate", () => {
+    const waterStreet: Place = {
+      name: "7-Eleven",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "poi",
+      fullAddress: "12 Water Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.seven-eleven-water",
+      ...newfoundlandContext,
+    };
+    const duckworth: Place = {
+      name: "7-Eleven",
+      longitude: -52.71,
+      latitude: 47.567,
+      featureType: "poi",
+      fullAddress: "40 Duckworth Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.seven-eleven-duckworth",
+      ...newfoundlandContext,
+    };
+    const result = clarificationOf(
+      choosePlace("7-Eleven", [waterStreet, duckworth]),
+    );
+    expect(result.options).toHaveLength(2);
+    expect(result.options.some((option) => option.includes("12 Water Street"))).toBe(
+      true,
+    );
+    expect(
+      result.options.some((option) => option.includes("40 Duckworth Street")),
+    ).toBe(true);
+  });
+
+  it("keeps a mixed street-address pair separate unless the hits share a Mapbox id", () => {
+    const withoutStreet: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+      fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.signal-hill-landmark",
+      ...newfoundlandContext,
+    };
+    const withStreet: Place = {
+      ...withoutStreet,
+      mapboxId: "poi.signal-hill-address",
+      fullAddress: "230 Signal Hill Road, St. John's, Newfoundland and Labrador, Canada",
+    };
+    const mixed = clarificationOf(
+      choosePlace("Signal Hill", [withoutStreet, withStreet]),
+    );
+    expect(mixed.options).toHaveLength(2);
+
+    const sharedId: Place = {
+      ...withStreet,
+      mapboxId: "poi.signal-hill-landmark",
+    };
+    expect(
+      resolvedPlace(choosePlace("Signal Hill", [withoutStreet, sharedId])),
+    ).toEqual(withoutStreet);
+  });
+
   it("treats a leading the as optional in both directions", () => {
     const harborMall: Place = {
       name: "Harbor Mall",

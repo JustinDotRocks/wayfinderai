@@ -1063,7 +1063,7 @@ describe("POST /api/trips/plan same-name places", () => {
     );
   });
 
-  it("uses the GPS municipality only when collapsed exact hits leave one local match", async () => {
+  it("keeps the original clarification when the GPS municipality is not uniquely decisive", async () => {
     const sessionId = await createSession();
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
@@ -1086,11 +1086,13 @@ describe("POST /api/trips/plan same-name places", () => {
     mockPlanningAndPlaces(
       millTownTripPlaces([
         {
-          ...street("Harbor City", 10.2, 20.2),
+          ...townPlace("12 Cedar Street", "Harbor City", 10.2, 20.2),
+          fullAddress: "12 Cedar Street, Harbor City, Coast Region, Exampleland",
           neighborhoodName: "North End",
         },
         {
-          ...street("Harbor City", 10.3, 20.3),
+          ...townPlace("12 Cedar Street", "Harbor City", 10.3, 20.3),
+          fullAddress: "40 Cedar Street, Harbor City, Coast Region, Exampleland",
           neighborhoodName: "South End",
         },
         street("Ridge Town", 12.1, 22.1),
@@ -1102,10 +1104,8 @@ describe("POST /api/trips/plan same-name places", () => {
       currentLocation: gpsFix,
     });
     expect(twoHarborHits.status).toBe(200);
-    expect(twoHarborHits.body.status).toBe("planned");
-    expect(
-      (twoHarborHits.body.destination as { longitude: number }).longitude,
-    ).toBe(10.2);
+    expectWhichCedarClarification(twoHarborHits.body);
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
   });
 
   it("does not fall back to the GPS municipality when a manual area or starting address is set", async () => {
