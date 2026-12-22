@@ -489,9 +489,12 @@ function activeAreaFor(
   if (isQualifiedQuery(queryText)) {
     return {};
   }
+  if (state.manualArea) {
+    return { activeArea: state.manualArea };
+  }
   if (originLookup) {
-    if (state.manualArea) {
-      return { activeArea: state.manualArea };
+    if (state.startingAddressArea) {
+      return { activeArea: state.startingAddressArea };
     }
     if (includeGpsArea && state.gpsArea) {
       return { activeArea: state.gpsArea };
@@ -506,9 +509,6 @@ function activeAreaFor(
     (includeGpsArea || state.originArea !== state.gpsArea)
   ) {
     return { activeArea: state.originArea };
-  }
-  if (state.manualArea) {
-    return { activeArea: state.manualArea };
   }
   if (includeGpsArea && state.gpsArea) {
     return { activeArea: state.gpsArea };

@@ -7,6 +7,8 @@ import {
 import { saveDraftTrip } from "../db/saveDraftTrip.js";
 import {
   createReverseLookupSession,
+  isCurrentLocationQuery,
+  normalizePlaceText,
   PlaceClarificationError,
   PLAN_REVERSE_BUDGET,
   resolvePlanningArea,
@@ -106,25 +108,37 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
           : {}),
       };
       const result = await planTrip(planInput, modelAdapter);
+      let plan: TripPlan | undefined =
+        result.kind === "plan" ? result.plan : undefined;
 
       if (result.kind === "clarification") {
-        try {
-          await logLivePlan({
-            startedAt,
-            toolCalls: [],
-            outcome: "clarification",
+        if (
+          shouldContinuePastCityQuestion(result.question, result.plan, parsed.data)
+        ) {
+          plan = completeBypassedPlan(result.plan);
+        } else {
+          try {
+            await logLivePlan({
+              startedAt,
+              toolCalls: [],
+              outcome: "clarification",
+            });
+          } catch {
+            // Return the clarification even if evaluation logging fails.
+          }
+          res.status(200).json({
+            status: "clarification",
+            clarification: {
+              question: result.question,
+              options: result.options,
+            },
           });
-        } catch {
-          // Return the clarification even if evaluation logging fails.
+          return;
         }
-        res.status(200).json({
-          status: "clarification",
-          clarification: {
-            question: result.question,
-            options: result.options,
-          },
-        });
-        return;
+      }
+
+      if (!plan) {
+        throw new OrchestratorError("invalid_model_plan", "Plan was missing");
       }
 
       const currentLocation = parsed.data.locationOn
@@ -174,7 +188,7 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         };
       }
       const draft = await resolvePlan(
-        result.plan,
+        plan,
         mapboxAdapter,
         currentLocation,
         toolCalls,
@@ -201,7 +215,7 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
       const tripId = await saveDraftTrip({
         sessionId: req.sessionId,
         originalRequest: parsed.data.tripRequest,
-        plan: result.plan,
+        plan,
       });
       try {
         await logLivePlan({
@@ -296,6 +310,230 @@ async function getModelAdapter(deps: PlanRouteDeps): Promise<ModelAdapter> {
   }
   const { createModelAdapter } = await import("../models/adapter.js");
   return createModelAdapter();
+}
+
+const CITY_QUESTION_WORDS = new Set([
+  "city",
+  "town",
+  "municipality",
+  "region",
+  "province",
+  "state",
+]);
+const CITY_QUESTION_NEXT = new Set([
+  "is",
+  "are",
+  "do",
+  "does",
+  "should",
+  "was",
+]);
+const CITY_QUESTION_FOLLOW = new Set([
+  "which",
+  "what",
+  "when",
+  "where",
+  "who",
+  "how",
+  "should",
+  "do",
+  "does",
+  "would",
+  "can",
+  "could",
+  "will",
+]);
+
+type PlanRequestData = {
+  locationOn: boolean;
+  startingAddress?: string;
+  planningArea?: { municipality: string; region?: string };
+};
+
+function shouldContinuePastCityQuestion(
+  question: string,
+  plan: TripPlan,
+  request: PlanRequestData,
+): boolean {
+  if (
+    !request.locationOn &&
+    request.planningArea === undefined &&
+    request.startingAddress === undefined
+  ) {
+    return false;
+  }
+  const places = [plan.origin, plan.destination, ...plan.stops];
+  if (
+    !request.locationOn &&
+    places.some((place) => isCurrentLocationQuery(place.queryText))
+  ) {
+    return false;
+  }
+  if (places.some((place) => isCategoryRequest(place.queryText, place.category))) {
+    return false;
+  }
+  if (question.toLowerCase().includes("did you mean")) {
+    return false;
+  }
+  if ((question.match(/\?/g) ?? []).length > 1) {
+    return false;
+  }
+  const namedPhrases = places
+    .map((place) => place.queryText.split(",")[0]?.trim() ?? "")
+    .filter(
+      (phrase) => phrase !== "" && !isCurrentLocationQuery(phrase),
+    );
+  const normalizedQuestion = normalizePlaceText(question);
+  if (
+    !namedPhrases.some((phrase) =>
+      normalizedQuestion.includes(normalizePlaceText(phrase)),
+    )
+  ) {
+    return false;
+  }
+  if (hasCompoundFollowUp(normalizedQuestion)) {
+    return false;
+  }
+  return (
+    matchesCityQuestionPattern(normalizedQuestion) ||
+    namedPhrases.some((phrase) =>
+      startsWithPlaceInQuestion(normalizedQuestion, phrase),
+    )
+  );
+}
+
+function isCategoryRequest(queryText: string, category: string | null): boolean {
+  const text = queryText.trim();
+  if (/^(a|an|any|some)\s/i.test(text)) {
+    return true;
+  }
+  if (/\bnear\b/i.test(text)) {
+    return true;
+  }
+  if (!category) {
+    return false;
+  }
+  const normalizedText = text.toLowerCase();
+  const normalizedCategory = category.trim().toLowerCase();
+  return (
+    normalizedText === normalizedCategory ||
+    normalizedText === `the ${normalizedCategory}`
+  );
+}
+
+function matchesCityQuestionPattern(normalizedQuestion: string): boolean {
+  const tokens = normalizedQuestion.split(" ").filter((token) => token !== "");
+  if (!tokens.includes("in")) {
+    return false;
+  }
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index] !== "which" && tokens[index] !== "what") {
+      continue;
+    }
+    let cursor = index + 1;
+    let geoCount = 0;
+    while (cursor < tokens.length) {
+      const token = tokens[cursor]!;
+      if (CITY_QUESTION_WORDS.has(token)) {
+        geoCount += 1;
+        cursor += 1;
+        continue;
+      }
+      if ((token === "or" || token === "and") && geoCount > 0) {
+        cursor += 1;
+        continue;
+      }
+      break;
+    }
+    if (geoCount === 0) {
+      continue;
+    }
+    const next = tokens[cursor];
+    if (next === undefined || CITY_QUESTION_NEXT.has(next)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function startsWithPlaceInQuestion(
+  normalizedQuestion: string,
+  phrase: string,
+): boolean {
+  const normalizedPhrase = normalizePlaceText(phrase);
+  if (normalizedPhrase === "") {
+    return false;
+  }
+  return (
+    normalizedQuestion === `is ${normalizedPhrase} in` ||
+    normalizedQuestion.startsWith(`is ${normalizedPhrase} in `) ||
+    normalizedQuestion === `where is ${normalizedPhrase}` ||
+    normalizedQuestion.startsWith(`where is ${normalizedPhrase} `)
+  );
+}
+
+function hasCompoundFollowUp(normalizedQuestion: string): boolean {
+  const tokens = normalizedQuestion.split(" ").filter((token) => token !== "");
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index] !== "and") {
+      continue;
+    }
+    let cursor = index + 1;
+    if (tokens[cursor] === "also") {
+      cursor += 1;
+    }
+    for (let later = cursor; later < tokens.length; later += 1) {
+      if (CITY_QUESTION_FOLLOW.has(tokens[later]!)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function completeBypassedPlan(plan: TripPlan): TripPlan {
+  const proposedToolCalls = [...plan.proposedToolCalls];
+  const namedQueries = [plan.origin, plan.destination, ...plan.stops]
+    .map((place) => place.queryText)
+    .filter((queryText) => !isCurrentLocationQuery(queryText));
+  for (const queryText of namedQueries) {
+    const present = proposedToolCalls.some(
+      (call) =>
+        call.name === "geocodePlace" &&
+        call.arguments.queryText.trim().toLowerCase() ===
+          queryText.trim().toLowerCase(),
+    );
+    if (!present) {
+      proposedToolCalls.push({
+        name: "geocodePlace",
+        arguments: { queryText },
+      });
+    }
+  }
+  const routeTexts = [
+    plan.origin.queryText,
+    ...plan.stops.map((stop) => stop.queryText),
+    plan.destination.queryText,
+  ];
+  const routeIndex = proposedToolCalls.findIndex(
+    (call) => call.name === "computeRoute",
+  );
+  if (routeIndex >= 0) {
+    proposedToolCalls[routeIndex] = {
+      name: "computeRoute",
+      arguments: { queryTexts: routeTexts },
+    };
+  } else {
+    proposedToolCalls.push({
+      name: "computeRoute",
+      arguments: { queryTexts: routeTexts },
+    });
+  }
+  return {
+    ...plan,
+    clarification: null,
+    proposedToolCalls,
+  };
 }
 
 async function getMapboxAdapter(deps: PlanRouteDeps): Promise<MapboxAdapter> {

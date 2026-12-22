@@ -46,6 +46,8 @@ describe("planner prompt loader", () => {
     expect(prompt).not.toMatch(/harbourview hotel/i);
     expect(prompt).not.toMatch(/downtown st\.?\s*john/i);
     expect(prompt).not.toMatch(/conception bay south/i);
+    expect(prompt).not.toMatch(/two places share a name/i);
+    expect(prompt).toMatch(/Do not ask which city, town, municipality, region, province, or state a named place is in/);
   });
 
   it("rejects an invalid version before reading a file", () => {

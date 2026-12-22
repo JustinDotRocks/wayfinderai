@@ -2,6 +2,7 @@ import {
   choosePlace,
   collapseDuplicatePlaces,
   nameMatchKind,
+  normalizePlaceText,
   qualifierStatus,
   requiredQualifiers,
 } from "./choosePlace.js";
@@ -9,7 +10,10 @@ import {
   applyLocalityRule,
   createReverseLookupSession,
   isQualifiedQuery,
+  matchesActiveRegion,
+  municipalityName,
   namedPlaceClarification,
+  namedPlaceWhichClarification,
   PLAN_REVERSE_BUDGET,
   relativePlaceMatch,
   verifyPlaceGeographyOrKeep,
@@ -126,7 +130,34 @@ export async function lookupNamedPlace(
 
   const distinctExact = collapseDuplicatePlaces(verifiedExact);
   if (distinctExact.length > 1) {
-    return namedPlaceClarification(queryText, distinctExact, false, false);
+    const activeMunicipality = lookupContext.activeArea?.municipality;
+    if (!activeMunicipality) {
+      return namedPlaceClarification(queryText, distinctExact, false, false);
+    }
+    const survivors = distinctExact.filter((place) =>
+      applyLocalityRule(
+        queryText,
+        place,
+        lookupContext.activeArea,
+        places,
+      ),
+    );
+    if (survivors.length === 1) {
+      const survivor = survivors[0]!;
+      const survivorMunicipality = municipalityName(survivor);
+      if (
+        survivorMunicipality &&
+        normalizePlaceText(survivorMunicipality) ===
+          normalizePlaceText(activeMunicipality)
+      ) {
+        return { status: "resolved", place: survivor };
+      }
+      return namedPlaceWhichClarification(queryText, distinctExact);
+    }
+    if (survivors.length === 0) {
+      return namedPlaceWhichClarification(queryText, distinctExact);
+    }
+    return namedPlaceClarification(queryText, survivors, false, false);
   }
   if (distinctExact.length === 1) {
     const place = distinctExact[0]!;
@@ -138,6 +169,9 @@ export async function lookupNamedPlace(
         places,
       )
     ) {
+      return { status: "resolved", place };
+    }
+    if (matchesActiveRegion(place, lookupContext.activeArea)) {
       return { status: "resolved", place };
     }
     return namedPlaceClarification(queryText, [place], true);
