@@ -62,6 +62,27 @@ describe("geography helpers", () => {
     expect(qualifierStatus(place, "zz")).toBe("conflict");
   });
 
+  it("treats a two-letter qualifier as missing when only a country code is present", () => {
+    const place: Place = {
+      name: "Harbor Museum",
+      longitude: 10.1,
+      latitude: 20.1,
+      countryCode: "EX",
+    };
+    expect(qualifierStatus(place, "cr")).toBe("missing");
+  });
+
+  it("treats a named qualifier as missing when regionName is absent", () => {
+    const place: Place = {
+      name: "Harbor Museum",
+      longitude: 10.1,
+      latitude: 20.1,
+      placeName: "Harbor City",
+      countryName: "Exampleland",
+    };
+    expect(qualifierStatus(place, "coast region")).toBe("missing");
+  });
+
   it("locks complete municipality-name matching", () => {
     const yorkPlace: Place = {
       name: "York",

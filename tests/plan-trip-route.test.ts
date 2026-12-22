@@ -2842,6 +2842,72 @@ describe("POST /api/trips/plan", () => {
     expect(planningCall?.[1]).toBeUndefined();
   });
 
+  it("uses planning-area proximity for a current-location trip after a manual override", async () => {
+    const lakesidePoint = { longitude: 30.1, latitude: 40.2 };
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(currentLocationPlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(
+      async (query, _proximity, options) => {
+        if (options?.types === "place,locality") {
+          return [
+            {
+              name: "Lakeside",
+              longitude: lakesidePoint.longitude,
+              latitude: lakesidePoint.latitude,
+              featureType: "place",
+              placeName: "Lakeside",
+              regionName: "Hill Region",
+              countryName: "Exampleland",
+            },
+          ];
+        }
+        if (query.trim().toLowerCase() === "signal hill") {
+          return [
+            {
+              name: "Signal Hill",
+              longitude: 30.12,
+              latitude: 40.22,
+              featureType: "poi",
+              placeName: "Lakeside",
+              regionName: "Hill Region",
+              countryName: "Exampleland",
+            },
+          ];
+        }
+        return [];
+      },
+    );
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from here to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+        planningArea: { municipality: "Lakeside" },
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+    const planningCall = vi
+      .mocked(mapboxAdapter.geocodePlace)
+      .mock.calls.find((call) => call[2]?.types === "place,locality");
+    expect(planningCall?.[1]).toBeUndefined();
+    const destinationCall = vi
+      .mocked(mapboxAdapter.geocodePlace)
+      .mock.calls.find(
+        (call) => String(call[0]).trim().toLowerCase() === "signal hill",
+      );
+    expect(destinationCall?.[1]).toEqual(lakesidePoint);
+    expect(destinationCall?.[1]).not.toEqual(gpsProximity);
+  });
+
   it("does not fail an explicit remote qualified trip when GPS reverse fails", async () => {
     const remotePlan = parseTripPlan({
       objective: "fastest",

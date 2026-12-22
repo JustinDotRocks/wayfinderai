@@ -258,6 +258,15 @@ function parseDisplayArea(body: unknown): DisplayArea | null {
   return { municipality, region, country }
 }
 
+function hasKnownGpsLabels(area: DisplayArea | null): area is DisplayArea {
+  if (!area) {
+    return false
+  }
+  return [area.municipality, area.region, area.country].some(
+    (part) => Boolean(part && part.trim() !== ''),
+  )
+}
+
 function displayAreaText(area: DisplayArea | null, failed: boolean): string {
   if (failed) {
     return 'Planning area could not be detected'
@@ -355,6 +364,7 @@ export function PlanTripScreen() {
   const [gpsArea, setGpsArea] = useState<DisplayArea | null>(null)
   const [gpsAreaFailed, setGpsAreaFailed] = useState(false)
   const [sessionReady, setSessionReady] = useState(false)
+  const [gpsDisplayRequestId, setGpsDisplayRequestId] = useState(0)
   const userChangedAreaRef = useRef(false)
   const gpsLookupStartedRef = useRef(false)
 
@@ -447,7 +457,7 @@ export function PlanTripScreen() {
     return () => {
       cancelled = true
     }
-  }, [locationView, sessionReady])
+  }, [locationView, sessionReady, gpsDisplayRequestId])
 
   const showStartingAddress = locationView.kind === 'off'
   const currentLocation =
@@ -478,7 +488,7 @@ export function PlanTripScreen() {
     if (nextCity.trim() === '' && nextRegion.trim() === '') {
       userChangedAreaRef.current = false
       setUserChangedArea(false)
-      if (gpsArea) {
+      if (hasKnownGpsLabels(gpsArea)) {
         setCity(gpsArea.municipality ?? '')
         setRegion(gpsArea.region ?? '')
         setGpsAreaFailed(false)
@@ -487,6 +497,7 @@ export function PlanTripScreen() {
       if (locationView.kind === 'on' && sessionReady) {
         gpsLookupStartedRef.current = false
         setGpsAreaFailed(false)
+        setGpsDisplayRequestId((current) => current + 1)
       }
     }
   }

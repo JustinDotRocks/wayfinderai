@@ -142,6 +142,7 @@ export async function resolvePlan(
     if (
       !originLookup &&
       state.originPoint &&
+      !isCurrentLocationQuery(plan.origin.queryText) &&
       normalize(queryText) !== normalize(plan.origin.queryText)
     ) {
       return state.originPoint;

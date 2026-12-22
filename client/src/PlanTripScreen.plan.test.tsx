@@ -595,6 +595,61 @@ describe('Plan a trip request', () => {
       expect(screen.getByLabelText('City or town')).toHaveValue('Harbor City')
     })
   })
+
+  it('retries GPS labels after a manual planning area is cleared', async () => {
+    mockGeolocationSuccess()
+    let planningAreaCalls = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        planningAreaCalls += 1
+        if (planningAreaCalls === 1) {
+          return jsonResponse(502, { error: 'Planning area request failed' })
+        }
+        return jsonResponse(200, {
+          status: 'resolved',
+          planningArea: {
+            municipality: 'Harbor City',
+            region: 'Coast Region',
+            country: 'Exampleland',
+          },
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
+
+    await renderAndWaitForLocation('on')
+    expect(
+      await screen.findByText('Planning area could not be detected'),
+    ).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('City or town'), {
+      target: { value: 'Lakeside' },
+    })
+    fireEvent.change(screen.getByLabelText('City or town'), {
+      target: { value: '' },
+    })
+    fireEvent.change(screen.getByLabelText('Province or region'), {
+      target: { value: '' },
+    })
+
+    await waitFor(() => {
+      expect(planningAreaCalls).toBe(2)
+    })
+    await waitFor(() => {
+      expect(screen.getByLabelText('City or town')).toHaveValue('Harbor City')
+    })
+    typeTripRequest('Lunch near the water')
+    clickPlan()
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((call) => call[0] === '/api/trips/plan'),
+      ).toBe(true)
+    })
+    expect(planCallBody()).not.toHaveProperty('planningArea')
+    expect(screen.getByRole('button', { name: 'Plan' })).toBeEnabled()
+  })
 })
 
 async function renderWaitForLocationOn() {

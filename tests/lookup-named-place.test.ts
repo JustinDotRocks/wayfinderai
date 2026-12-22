@@ -315,4 +315,60 @@ describe("lookupNamedPlace", () => {
     });
     expect(adapter.reverseGeocode).toHaveBeenCalledOnce();
   });
+
+  it("reverse-verifies a two-letter qualifier when only a country code is present", async () => {
+    const countryOnlyHill: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+      countryCode: "CA",
+    };
+    const adapter = createMockAdapter(async () => [countryOnlyHill]);
+    adapter.reverseGeocode = vi.fn(async () => ({
+      municipality: "St. John's",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      countryName: "Canada",
+      countryCode: "CA",
+    }));
+
+    await expect(
+      lookupNamedPlace(adapter, "Signal Hill, NL"),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: { name: "Signal Hill", regionCode: "NL" },
+    });
+    expect(adapter.reverseGeocode).toHaveBeenCalledOnce();
+  });
+
+  it("reverse-verifies a named region qualifier when regionName is omitted", async () => {
+    const namelessRegionHill: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+      placeName: "St. John's",
+      countryName: "Canada",
+    };
+    const adapter = createMockAdapter(async () => [namelessRegionHill]);
+    adapter.reverseGeocode = vi.fn(async () => ({
+      municipality: "St. John's",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      countryName: "Canada",
+      countryCode: "CA",
+    }));
+
+    await expect(
+      lookupNamedPlace(adapter, "Signal Hill, Newfoundland and Labrador"),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: {
+        name: "Signal Hill",
+        regionName: "Newfoundland and Labrador",
+      },
+    });
+    expect(adapter.reverseGeocode).toHaveBeenCalledOnce();
+  });
 });

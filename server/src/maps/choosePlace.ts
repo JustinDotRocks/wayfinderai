@@ -163,15 +163,14 @@ function twoLetterQualifierStatus(
   place: Place,
   qualifier: string,
 ): QualifierStatus {
-  const comparable = comparableCodes(place);
-  if (comparable.length === 0) {
-    return "missing";
-  }
   if (
     regionCodeMatches(place, qualifier) ||
     countryCodeMatches(place, qualifier)
   ) {
     return "match";
+  }
+  if (!place.regionCode && !place.regionCodeFull) {
+    return "missing";
   }
   return "conflict";
 }
@@ -199,35 +198,10 @@ function namedQualifierStatus(
   if (contextNameMatches(place, qualifier)) {
     return "match";
   }
-  if (comparableNames(place).length === 0) {
+  if (!place.regionName) {
     return "missing";
   }
   return "conflict";
-}
-
-function comparableCodes(place: Place): string[] {
-  const codes: string[] = [];
-  if (place.regionCode) {
-    codes.push(place.regionCode);
-  }
-  if (place.regionCodeFull) {
-    codes.push(place.regionCodeFull);
-  }
-  if (place.countryCode) {
-    codes.push(place.countryCode);
-  }
-  return codes;
-}
-
-function comparableNames(place: Place): string[] {
-  return [
-    place.regionName,
-    place.countryName,
-    place.placeName,
-    place.localityName,
-    place.neighborhoodName,
-    place.districtName,
-  ].filter((value): value is string => Boolean(value));
 }
 
 function fullRegionCodeQualifier(qualifier: string): boolean {
