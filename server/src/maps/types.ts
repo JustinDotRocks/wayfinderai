@@ -61,6 +61,7 @@ export type PlaceChoice =
       status: "clarification";
       question: string;
       options: string[];
+      noActiveMunicipalityMatch?: boolean;
     };
 
 export class PlaceClarificationError extends Error {
