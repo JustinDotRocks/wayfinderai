@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HistoryScreen } from './HistoryScreen.tsx'
 
@@ -187,12 +187,64 @@ describe('History screen', () => {
         credentials: 'include',
       }),
     )
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Back to list' }),
+      ).toBeInTheDocument()
+    })
+    expect(
+      screen.getByRole('button', { name: 'Delete this trip' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Open' }),
+    ).not.toBeInTheDocument()
     expect(screen.getByText('Coffee then a park')).toBeInTheDocument()
     expect(screen.getByText('origin: my current location')).toBeInTheDocument()
     expect(screen.getByText('waypoint: a coffee shop')).toBeInTheDocument()
     expect(screen.getByText('destination: the park')).toBeInTheDocument()
     expect(screen.queryByText('17:00')).not.toBeInTheDocument()
     expect(screen.queryByText(MAPBOX_STYLE_ADDRESS)).not.toBeInTheDocument()
+  })
+
+  it('keeps the list view when a pending trip open resolves after Back', async () => {
+    let resolveDetail: ((value: unknown) => void) | undefined
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/trips' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(200, { trips: [firstTrip] })
+      }
+      if (url === `/api/trips/${firstTrip.id}`) {
+        return await new Promise((resolve) => {
+          resolveDetail = resolve
+        })
+      }
+      return jsonResponse(404, { error: 'Trip not found' })
+    })
+
+    await renderHistory()
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+    await screen.findByText('Loading trip')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to list' }))
+    expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Back to list' }),
+    ).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveDetail?.(jsonResponse(200, firstTripDetail))
+    })
+
+    expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument()
+    expect(screen.queryByText('Loading trip')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Back to list' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Delete this trip' }),
+    ).not.toBeInTheDocument()
   })
 
   it('deletes one trip and removes it from the list', async () => {

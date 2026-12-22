@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './HistoryScreen.css'
 
 type HistoryStop = {
@@ -156,6 +156,13 @@ export function HistoryScreen() {
   const [error, setError] = useState<string | null>(null)
   const [detail, setDetail] = useState<DetailView | null>(null)
   const [busy, setBusy] = useState(false)
+  const detailRequestId = useRef(0)
+
+  useEffect(() => {
+    return () => {
+      detailRequestId.current += 1
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -211,23 +218,40 @@ export function HistoryScreen() {
     }
   }, [])
 
+  function closeDetail() {
+    detailRequestId.current += 1
+    setDetail(null)
+  }
+
   async function openTrip(id: string) {
+    const requestId = detailRequestId.current + 1
+    detailRequestId.current = requestId
     setError(null)
     setDetail({ kind: 'loading' })
     try {
       const response = await fetch(`/api/trips/${id}`, {
         credentials: 'include',
       })
+      if (detailRequestId.current !== requestId) {
+        return
+      }
       if (response.status === 404) {
         setDetail({ kind: 'missing' })
         return
       }
       if (!response.ok) {
-        setError(await errorMessageFromResponse(response))
+        const message = await errorMessageFromResponse(response)
+        if (detailRequestId.current !== requestId) {
+          return
+        }
+        setError(message)
         setDetail(null)
         return
       }
       const body: unknown = await response.json()
+      if (detailRequestId.current !== requestId) {
+        return
+      }
       const parsed = parseTrip(body)
       if (parsed === null) {
         setError(HISTORY_REQUEST_FAILED)
@@ -236,6 +260,9 @@ export function HistoryScreen() {
       }
       setDetail({ kind: 'trip', trip: parsed })
     } catch {
+      if (detailRequestId.current !== requestId) {
+        return
+      }
       setError(HISTORY_REQUEST_FAILED)
       setDetail(null)
     }
@@ -258,7 +285,7 @@ export function HistoryScreen() {
         return
       }
       setTrips((current) => current.filter((trip) => trip.id !== id))
-      setDetail(null)
+      closeDetail()
     } catch {
       setError(HISTORY_REQUEST_FAILED)
     } finally {
@@ -283,7 +310,7 @@ export function HistoryScreen() {
         return
       }
       setTrips([])
-      setDetail(null)
+      closeDetail()
     } catch {
       setError(HISTORY_REQUEST_FAILED)
     } finally {
@@ -316,7 +343,7 @@ export function HistoryScreen() {
               </button>
             </>
           ) : null}
-          <button type="button" onClick={() => setDetail(null)}>
+          <button type="button" onClick={closeDetail}>
             Back to list
           </button>
         </section>
