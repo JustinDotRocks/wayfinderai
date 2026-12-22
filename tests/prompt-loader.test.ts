@@ -62,6 +62,23 @@ describe("planner prompt loader", () => {
     expect(prompt).not.toMatch(/such as `the museum` or `a coffee shop`/);
   });
 
+  it("treats downtown and waterfront as normal geocodePlace query text when location is on or a starting area is known", () => {
+    const prompt = readPlannerV1();
+    expect(prompt).toMatch(/`downtown`/);
+    expect(prompt).toMatch(/`waterfront`/);
+    expect(prompt).toMatch(/geocodePlace/);
+    expect(prompt).toMatch(/location is on or a starting area is known/i);
+    expect(prompt).toMatch(
+      /not a reason to ask which city's `downtown` or `waterfront` to use/i,
+    );
+    expect(prompt).toMatch(
+      /Keep origin, destination, and stop `queryText` as the user's wording/,
+    );
+    expect(prompt).toMatch(/`the mall`/);
+    expect(prompt).toMatch(/`the museum`/);
+    expect(prompt).toMatch(/Do not invent a place name/);
+  });
+
   it("rejects an invalid version before reading a file", () => {
     expect(() => loadPlannerPrompt("../planner_v1")).toThrow(PlannerPromptError);
 
