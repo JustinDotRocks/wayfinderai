@@ -1,0 +1,56 @@
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 100svh;
+  padding: 1.25rem;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.history h1 {
+  margin: 0;
+  font-size: 2rem;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.history-request,
+.history-stops,
+.history-error,
+.history p {
+  margin: 0;
+}
+
+.history-stops {
+  padding-left: 1.25rem;
+}
+
+.history-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.history button {
+  width: fit-content;
+  font: inherit;
+  padding: 0.55rem 1rem;
+}
+
+.history-error {
+  color: #9b1c1c;
+}
+
+.history-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
