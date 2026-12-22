@@ -1,10 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
+import { evaluateConstraints } from "../constraints/index.js";
 import {
   livePlanConfig,
   logEvaluationEvent,
 } from "../db/logEvaluationEvent.js";
 import { saveDraftTrip } from "../db/saveDraftTrip.js";
+import { updateTripConstraintStatuses } from "../db/updateTripConstraintStatuses.js";
 import {
   createReverseLookupSession,
   isCurrentLocationQuery,
@@ -217,6 +219,14 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         originalRequest: parsed.data.tripRequest,
         plan,
       });
+      const constraints = await updateTripConstraintStatuses(
+        tripId,
+        evaluateConstraints(
+          plan.constraints,
+          new Date(),
+          draft.route.durationSeconds,
+        ),
+      );
       try {
         await logLivePlan({
           startedAt,
@@ -227,7 +237,7 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
       } catch {
         // Return the saved draft even if evaluation logging fails.
       }
-      res.status(200).json({ ...draft, tripId });
+      res.status(200).json({ ...draft, tripId, constraints });
     } catch (error) {
       if (error instanceof PlaceClarificationError) {
         try {
