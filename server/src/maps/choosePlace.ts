@@ -175,10 +175,8 @@ function contextNameMatches(place: Place, qualifier: string): boolean {
   ) {
     return true;
   }
-  if (regionNameMatches(place.regionName, qualifier)) {
-    return true;
-  }
   return [
+    place.regionName,
     place.regionCode,
     place.regionCodeFull,
     place.countryName,
@@ -190,24 +188,6 @@ function contextNameMatches(place: Place, qualifier: string): boolean {
 
 function equalsNormalized(value: string | undefined, qualifier: string): boolean {
   return value !== undefined && normalizePlaceText(value) === qualifier;
-}
-
-function regionNameMatches(
-  regionName: string | undefined,
-  qualifier: string,
-): boolean {
-  if (!regionName) {
-    return false;
-  }
-  const normalized = normalizePlaceText(regionName);
-  if (normalized === qualifier) {
-    return true;
-  }
-  const parts = normalized
-    .split(" and ")
-    .map((part) => part.trim())
-    .filter((part) => part !== "");
-  return parts.length > 1 && parts.includes(qualifier);
 }
 
 function collapseDuplicates(places: Place[]): Place[] {

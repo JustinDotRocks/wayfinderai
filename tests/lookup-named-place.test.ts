@@ -183,6 +183,29 @@ describe("lookupNamedPlace", () => {
     );
   });
 
+  it("returns clarification when a compound-region component is the only unmatched qualifier", async () => {
+    const adapter = createMockAdapter(async () => [signalHillNl]);
+
+    const newfoundland = await lookupNamedPlace(
+      adapter,
+      "Signal Hill, Newfoundland",
+    );
+    const labrador = await lookupNamedPlace(adapter, "Signal Hill, Labrador");
+    expect(newfoundland.status).toBe("clarification");
+    expect(labrador.status).toBe("clarification");
+  });
+
+  it("resolves Signal Hill when the full compound region name matches", async () => {
+    const adapter = createMockAdapter(async () => [signalHillNl]);
+
+    await expect(
+      lookupNamedPlace(adapter, "Signal Hill, Newfoundland and Labrador"),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: signalHillNl,
+    });
+  });
+
   it("does not choose Riverside Avenue for Manuels River", async () => {
     const adapter = createMockAdapter(async () => [
       riversideAvenue,
@@ -193,7 +216,7 @@ describe("lookupNamedPlace", () => {
       resolvedPlace(
         await lookupNamedPlace(
           adapter,
-          "Manuels River, Conception Bay South, Newfoundland",
+          "Manuels River, Conception Bay South, Newfoundland and Labrador",
         ),
       ),
     ).toEqual(manuelsRiver);
@@ -208,7 +231,7 @@ describe("lookupNamedPlace", () => {
 
     const result = await lookupNamedPlace(
       adapter,
-      "Manuels River, Conception Bay South, Newfoundland",
+      "Manuels River, Conception Bay South, Newfoundland and Labrador",
     );
     expect(result.status).toBe("clarification");
     if (result.status === "clarification") {
@@ -239,7 +262,7 @@ describe("lookupNamedPlace", () => {
 
     const result = await lookupNamedPlace(
       adapter,
-      "Manuels River, Conception Bay South, Newfoundland",
+      "Manuels River, Conception Bay South, Newfoundland and Labrador",
     );
     expect(result.status).toBe("clarification");
   });

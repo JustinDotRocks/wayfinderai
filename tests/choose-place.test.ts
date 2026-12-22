@@ -353,10 +353,10 @@ describe("choosePlace", () => {
 
   it("does not accept a partial-only longer Manuels River name and rejects Riverside Avenue", () => {
     const result = clarificationOf(
-      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
-        riversideAvenue,
-        manuelsRiverLinearPark,
-      ]),
+      choosePlace(
+        "Manuels River, Conception Bay South, Newfoundland and Labrador",
+        [riversideAvenue, manuelsRiverLinearPark],
+      ),
     );
     expect(result.options).toContain(
       "Manuels River Linear Park, Conception Bay South, Newfoundland and Labrador",
@@ -367,11 +367,10 @@ describe("choosePlace", () => {
   it("uses an exact Manuels River match even when a partial longer name is also returned", () => {
     expect(
       resolvedPlace(
-        choosePlace("Manuels River, Conception Bay South, Newfoundland", [
-          riversideAvenue,
-          manuelsRiverLinearPark,
-          manuelsRiver,
-        ]),
+        choosePlace(
+          "Manuels River, Conception Bay South, Newfoundland and Labrador",
+          [riversideAvenue, manuelsRiverLinearPark, manuelsRiver],
+        ),
       ),
     ).toEqual(manuelsRiver);
   });
@@ -424,9 +423,10 @@ describe("choosePlace", () => {
     };
     expect(
       resolvedPlace(
-        choosePlace("Manuels River, Conception Bay South, Newfoundland", [
-          districtOnly,
-        ]),
+        choosePlace(
+          "Manuels River, Conception Bay South, Newfoundland and Labrador",
+          [districtOnly],
+        ),
       ),
     ).toEqual(districtOnly);
   });
@@ -440,9 +440,10 @@ describe("choosePlace", () => {
       fullAddress: "Conception Bay South, Newfoundland and Labrador, Canada",
     };
     clarificationOf(
-      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
-        formattedOnly,
-      ]),
+      choosePlace(
+        "Manuels River, Conception Bay South, Newfoundland and Labrador",
+        [formattedOnly],
+      ),
     );
   });
 
@@ -514,10 +515,10 @@ describe("choosePlace", () => {
       ...conceptionBaySouthContext,
     };
     clarificationOf(
-      choosePlace("Manuels River, Conception Bay South, Newfoundland", [
-        missingRegion,
-        siblingWithRegion,
-      ]),
+      choosePlace(
+        "Manuels River, Conception Bay South, Newfoundland and Labrador",
+        [missingRegion, siblingWithRegion],
+      ),
     );
   });
 
@@ -627,10 +628,29 @@ describe("choosePlace", () => {
     clarificationOf(choosePlace("Central Cafe, York", [newYorkCafe]));
   });
 
-  it("still matches Newfoundland to Newfoundland and Labrador", () => {
+  it("does not accept a compound-region component as geographic identity", () => {
+    clarificationOf(choosePlace("Signal Hill, Newfoundland", [signalHillNl]));
+    clarificationOf(choosePlace("Signal Hill, Labrador", [signalHillNl]));
+  });
+
+  it("matches the full compound region name", () => {
     expect(
-      resolvedPlace(choosePlace("Signal Hill, Newfoundland", [signalHillNl])),
+      resolvedPlace(
+        choosePlace("Signal Hill, Newfoundland and Labrador", [signalHillNl]),
+      ),
     ).toEqual(signalHillNl);
+  });
+
+  it("accepts a compound-region component when another structured field matches it", () => {
+    const newfoundlandLocality: Place = {
+      ...signalHillNl,
+      localityName: "Newfoundland",
+    };
+    expect(
+      resolvedPlace(
+        choosePlace("Signal Hill, Newfoundland", [newfoundlandLocality]),
+      ),
+    ).toEqual(newfoundlandLocality);
   });
 
   it("distinguishes same-name businesses in the same city with neighborhood or address", () => {
