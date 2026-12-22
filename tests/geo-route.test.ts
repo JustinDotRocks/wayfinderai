@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { MapboxAdapter, Route } from "../server/src/maps/index.ts";
+import {
+  MapboxAdapterError,
+  type MapboxAdapter,
+  type Route,
+} from "../server/src/maps/index.ts";
 import type { createApp as CreateApp } from "../server/src/app.ts";
 
 const UUID_PATTERN =
@@ -171,7 +175,7 @@ describe("POST /api/geo/planning-area", () => {
 
   it("returns 502 when reverse geocoding fails", async () => {
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValueOnce(
-      new Error("Mapbox request failed"),
+      new MapboxAdapterError("mapbox_error", "Mapbox request failed"),
     );
     const sessionId = await createSession();
     const response = await fetch(`${baseUrl}/api/geo/planning-area`, {

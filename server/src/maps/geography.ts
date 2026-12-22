@@ -275,7 +275,10 @@ export async function verifyPlaceGeographyOrKeep(
   try {
     return await verifyPlaceGeography(place, reverse, needed);
   } catch (error) {
-    if (optionalReverseFailureKeepsPlace(place, needed)) {
+    if (
+      error instanceof MapboxAdapterError &&
+      optionalReverseFailureKeepsPlace(place, needed)
+    ) {
       return { status: "verified", place };
     }
     throw error;

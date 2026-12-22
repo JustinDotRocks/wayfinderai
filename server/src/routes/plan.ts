@@ -12,6 +12,7 @@ import {
   resolvePlanningArea,
   type MapboxAdapter,
   type ResolvedPlanningArea,
+  type ReverseLookupSession,
 } from "../maps/index.js";
 import type { ModelAdapter } from "../models/index.js";
 import { OrchestratorError } from "../orchestrator/errors.js";
@@ -133,13 +134,17 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
           }
         : undefined;
       const mapboxAdapter = await getMapboxAdapter(deps);
+      const reverse: ReverseLookupSession = createReverseLookupSession(
+        mapboxAdapter,
+        PLAN_REVERSE_BUDGET,
+      );
       let resolvedPlanningArea: ResolvedPlanningArea | undefined;
       if (parsed.data.planningArea) {
         const planningLookup = await resolvePlanningArea(
           mapboxAdapter,
           parsed.data.planningArea.municipality,
           parsed.data.planningArea.region,
-          createReverseLookupSession(mapboxAdapter, PLAN_REVERSE_BUDGET),
+          reverse,
         );
         if (planningLookup.status === "clarification") {
           try {
@@ -175,6 +180,7 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         toolCalls,
         parsed.data.startingAddress,
         resolvedPlanningArea,
+        reverse,
       );
       if (draft.status === "clarification") {
         try {

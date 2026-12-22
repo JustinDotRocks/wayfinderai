@@ -5,6 +5,7 @@ import {
   relativePlaceMatch,
   verifyPlaceGeographyOrKeep,
   type GeographicArea,
+  MapboxAdapterError,
   type MapboxAdapter,
   type Place,
   type Route,
@@ -178,13 +179,31 @@ describe("geography helpers", () => {
       placeName: "Toronto",
     };
     const adapter = adapterWithReverse(async () => {
-      throw new Error("reverse failed");
+      throw new MapboxAdapterError("mapbox_error", "Mapbox request failed");
     });
     const session = createReverseLookupSession(adapter, 8);
 
     await expect(
       verifyPlaceGeographyOrKeep(grocery, session, { locality: true }),
     ).resolves.toEqual({ status: "verified", place: grocery });
+  });
+
+  it("rethrows a non-Mapbox error even when reverse is optional", async () => {
+    const grocery: Place = {
+      name: "Grocery",
+      longitude: -79.381,
+      latitude: 43.651,
+      featureType: "poi",
+      placeName: "Toronto",
+    };
+    const adapter = adapterWithReverse(async () => {
+      throw new TypeError("reverse exploded");
+    });
+    const session = createReverseLookupSession(adapter, 8);
+
+    await expect(
+      verifyPlaceGeographyOrKeep(grocery, session, { locality: true }),
+    ).rejects.toThrow(TypeError);
   });
 
   it("rethrows when reverse fails while a qualifier is still missing", async () => {
@@ -195,7 +214,7 @@ describe("geography helpers", () => {
       featureType: "poi",
     };
     const adapter = adapterWithReverse(async () => {
-      throw new Error("reverse failed");
+      throw new MapboxAdapterError("mapbox_error", "Mapbox request failed");
     });
     const session = createReverseLookupSession(adapter, 8);
 
@@ -204,7 +223,7 @@ describe("geography helpers", () => {
         qualifiers: true,
         queryText: "Signal Hill, NL",
       }),
-    ).rejects.toThrow("reverse failed");
+    ).rejects.toThrow(MapboxAdapterError);
   });
 
   it("leaves a missing qualifier unverified when reverse returns null", async () => {

@@ -79,6 +79,7 @@ export async function resolvePlan(
   executedToolCalls: TripPlan["proposedToolCalls"] = [],
   startingAddress?: string,
   planningArea?: ResolvedPlanningArea,
+  reverse?: ReverseLookupSession,
 ): Promise<PlanResolution> {
   const registry = createToolRegistry(adapter);
   const placeCache: Record<string, Place> = {};
@@ -86,7 +87,7 @@ export async function resolvePlan(
   let proposedRoute = false;
 
   const state: GeographicState = {
-    reverse: createReverseLookupSession(adapter, PLAN_REVERSE_BUDGET),
+    reverse: reverse ?? createReverseLookupSession(adapter, PLAN_REVERSE_BUDGET),
     gpsLookupDone: false,
     gpsRequired: false,
     ...(planningArea

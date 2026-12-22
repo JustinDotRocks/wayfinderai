@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MapboxAdapterError,
+  type GeographicArea,
   type MapboxAdapter,
   type Place,
   type Route,
@@ -208,6 +209,152 @@ const manuelsRiverRoute: Route = {
   ],
 };
 
+const newfoundlandArea: GeographicArea = {
+  municipality: "St. John's",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+};
+
+const conceptionBaySouthArea: GeographicArea = {
+  municipality: "Conception Bay South",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+};
+
+const torontoArea: GeographicArea = {
+  municipality: "Toronto",
+  regionName: "Ontario",
+  regionCode: "ON",
+  regionCodeFull: "CA-ON",
+  countryName: "Canada",
+  countryCode: "CA",
+};
+
+const niagaraFallsArea: GeographicArea = {
+  municipality: "Niagara Falls",
+  regionName: "Ontario",
+  regionCode: "ON",
+  regionCodeFull: "CA-ON",
+  countryName: "Canada",
+  countryCode: "CA",
+};
+
+const lakesideArea: GeographicArea = {
+  municipality: "Lakeside",
+  regionName: "Hill Region",
+  countryName: "Exampleland",
+};
+
+const californiaArea: GeographicArea = {
+  municipality: "Signal Hill",
+  regionName: "California",
+  regionCode: "CA",
+  regionCodeFull: "US-CA",
+  countryName: "United States",
+  countryCode: "US",
+};
+
+const maineArea: GeographicArea = {
+  municipality: "South Portland",
+  regionName: "Maine",
+  regionCode: "ME",
+  regionCodeFull: "US-ME",
+  countryName: "United States",
+  countryCode: "US",
+};
+
+const newYorkArea: GeographicArea = {
+  municipality: "New York",
+  regionName: "New York",
+  regionCode: "NY",
+  regionCodeFull: "US-NY",
+  countryName: "United States",
+  countryCode: "US",
+};
+
+const michiganArea: GeographicArea = {
+  municipality: "St. Johns",
+  regionName: "Michigan",
+  regionCode: "MI",
+  regionCodeFull: "US-MI",
+  countryName: "United States",
+  countryCode: "US",
+};
+
+const newBrunswickArea: GeographicArea = {
+  regionName: "New Brunswick",
+  countryName: "Canada",
+  countryCode: "CA",
+};
+
+function reverseCoordinateKey(coordinates: {
+  longitude: number;
+  latitude: number;
+}): string {
+  return `${coordinates.longitude},${coordinates.latitude}`;
+}
+
+const reverseAreasByCoordinate = new Map<string, GeographicArea>([
+  [reverseCoordinateKey(gpsFix), newfoundlandArea],
+  [reverseCoordinateKey(downtown), newfoundlandArea],
+  [reverseCoordinateKey(signalHill), newfoundlandArea],
+  [reverseCoordinateKey(grocery), newfoundlandArea],
+  [reverseCoordinateKey(otherGrocery), newfoundlandArea],
+  [reverseCoordinateKey(hillPlace), newfoundlandArea],
+  [reverseCoordinateKey(downtownStJohnsNl), newfoundlandArea],
+  [reverseCoordinateKey(downtownNeighborhoodNl), newfoundlandArea],
+  [reverseCoordinateKey(downtownNamedCityNl), newfoundlandArea],
+  [reverseCoordinateKey(signalHillNl), newfoundlandArea],
+  [reverseCoordinateKey(saintJohnsStreet), newfoundlandArea],
+  [reverseCoordinateKey(stJohnsAirport), newfoundlandArea],
+  [reverseCoordinateKey({ longitude: -52.7081, latitude: 47.5615 }), newfoundlandArea],
+  [reverseCoordinateKey({ longitude: -52.708, latitude: 47.568 }), newfoundlandArea],
+  [reverseCoordinateKey({ longitude: -52.71, latitude: 47.567 }), newfoundlandArea],
+  [reverseCoordinateKey({ longitude: -52.7, latitude: 47.56 }), newfoundlandArea],
+  [reverseCoordinateKey({ longitude: -52.7, latitude: 47.58 }), newfoundlandArea],
+  [reverseCoordinateKey(manuelsRiverPoi), conceptionBaySouthArea],
+  [reverseCoordinateKey(manuelsRiverLinearPark), conceptionBaySouthArea],
+  [reverseCoordinateKey(signalHillCa), californiaArea],
+  [reverseCoordinateKey(downtownStJohnsMi), michiganArea],
+  [reverseCoordinateKey(riversideAvenue), newBrunswickArea],
+  [reverseCoordinateKey(saintJohnsPlaceNy), newYorkArea],
+  [reverseCoordinateKey({ longitude: -70.29, latitude: 43.64 }), maineArea],
+  [reverseCoordinateKey({ longitude: -73.99, latitude: 40.71 }), newYorkArea],
+  [reverseCoordinateKey({ longitude: -79.38, latitude: 43.65 }), torontoArea],
+  [reverseCoordinateKey({ longitude: -79.381, latitude: 43.651 }), torontoArea],
+  [reverseCoordinateKey({ longitude: -79.39, latitude: 43.66 }), torontoArea],
+  [reverseCoordinateKey({ longitude: -79.387, latitude: 43.643 }), torontoArea],
+  [reverseCoordinateKey({ longitude: -79.08, latitude: 43.08 }), niagaraFallsArea],
+  [reverseCoordinateKey({ longitude: 30.1, latitude: 40.2 }), lakesideArea],
+  [reverseCoordinateKey({ longitude: 30.11, latitude: 40.21 }), lakesideArea],
+  [reverseCoordinateKey({ longitude: 30.12, latitude: 40.22 }), lakesideArea],
+  [reverseCoordinateKey({ longitude: 30.13, latitude: 40.23 }), lakesideArea],
+  [reverseCoordinateKey({ longitude: 30.14, latitude: 40.24 }), lakesideArea],
+]);
+
+async function reverseGeocodeForPlanTests(coordinates: {
+  longitude: number;
+  latitude: number;
+}): Promise<GeographicArea> {
+  const area = reverseAreasByCoordinate.get(reverseCoordinateKey(coordinates));
+  if (!area) {
+    throw new Error(
+      `Unmapped reverse coordinate ${reverseCoordinateKey(coordinates)}`,
+    );
+  }
+  return area;
+}
+
+function reverseFailure(): MapboxAdapterError {
+  return new MapboxAdapterError("mapbox_error", "Mapbox request failed");
+}
+
 function geocodeFirstArgs(adapter: MapboxAdapter): string[] {
   return vi.mocked(adapter.geocodePlace).mock.calls.map((call) =>
     String(call[0] ?? "")
@@ -379,14 +526,7 @@ function createMockMapbox(): MapboxAdapter {
       return [];
     }),
     searchNearbyPlaces: vi.fn(async () => [grocery]),
-    reverseGeocode: vi.fn(async () => ({
-      municipality: "St. John's",
-      regionName: "Newfoundland and Labrador",
-      regionCode: "NL",
-      regionCodeFull: "CA-NL",
-      countryName: "Canada",
-      countryCode: "CA",
-    })),
+    reverseGeocode: vi.fn(reverseGeocodeForPlanTests),
     computeRoute: vi.fn(async () => route),
   };
 }
@@ -444,11 +584,15 @@ describe("POST /api/trips/plan", () => {
     vi.mocked(mapboxAdapter.geocodePlace).mockReset();
     vi.mocked(mapboxAdapter.searchNearbyPlaces).mockReset();
     vi.mocked(mapboxAdapter.computeRoute).mockReset();
+    vi.mocked(mapboxAdapter.reverseGeocode).mockReset();
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(fresh.geocodePlace);
     vi.mocked(mapboxAdapter.searchNearbyPlaces).mockImplementation(
       fresh.searchNearbyPlaces,
     );
     vi.mocked(mapboxAdapter.computeRoute).mockImplementation(fresh.computeRoute);
+    vi.mocked(mapboxAdapter.reverseGeocode).mockImplementation(
+      fresh.reverseGeocode,
+    );
   });
 
   afterAll(async () => {
@@ -2944,7 +3088,7 @@ describe("POST /api/trips/plan", () => {
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockClear();
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
       const key = query.trim().toLowerCase();
@@ -3014,7 +3158,7 @@ describe("POST /api/trips/plan", () => {
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockClear();
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
       const key = query.trim().toLowerCase();
@@ -3084,7 +3228,7 @@ describe("POST /api/trips/plan", () => {
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockClear();
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
       const key = query.trim().toLowerCase();
@@ -3152,7 +3296,7 @@ describe("POST /api/trips/plan", () => {
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockClear();
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
       const key = query.trim().toLowerCase();
@@ -3227,7 +3371,7 @@ describe("POST /api/trips/plan", () => {
       JSON.stringify(remotePlan),
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
       const key = query.trim().toLowerCase();
@@ -3299,7 +3443,7 @@ describe("POST /api/trips/plan", () => {
       JSON.stringify(remotePlan),
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
       const key = query.trim().toLowerCase();
@@ -3362,7 +3506,7 @@ describe("POST /api/trips/plan", () => {
       JSON.stringify(remotePlan),
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
       const key = query.trim().toLowerCase();
@@ -3409,7 +3553,7 @@ describe("POST /api/trips/plan", () => {
       JSON.stringify(currentLocationPlan()),
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     const sessionId = await createSession();
     const response = await fetch(`${baseUrl}/api/trips/plan`, {
@@ -3499,7 +3643,7 @@ describe("POST /api/trips/plan", () => {
       JSON.stringify(qualifiedPlan),
     );
     vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
-      new Error("reverse failed"),
+      reverseFailure(),
     );
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
       {
