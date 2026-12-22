@@ -837,4 +837,80 @@ describe("choosePlace", () => {
     expect(result.question.toLowerCase()).toContain("specific");
     expect(result.options).toEqual(["I will type the place name"]);
   });
+
+  it("treats a leading the as optional in both directions", () => {
+    const harborMall: Place = {
+      name: "Harbor Mall",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+      placeName: "Harbor City",
+    };
+    const theHarborMall: Place = {
+      ...harborMall,
+      name: "The Harbor Mall",
+    };
+    expect(resolvedPlace(choosePlace("the Harbor Mall", [harborMall]))).toEqual(
+      harborMall,
+    );
+    expect(resolvedPlace(choosePlace("Harbor Mall", [theHarborMall]))).toEqual(
+      theHarborMall,
+    );
+    expect(
+      resolvedPlace(
+        choosePlace("the Harbor Mall, Harbor City", [
+          { ...harborMall, placeName: "Harbor City" },
+        ]),
+      ),
+    ).toEqual({ ...harborMall, placeName: "Harbor City" });
+  });
+
+  it("still matches names that start with The with or without the", () => {
+    const theRooms: Place = {
+      name: "The Rooms",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+    };
+    const rooms: Place = { ...theRooms, name: "Rooms" };
+    const theBattery: Place = {
+      name: "The Battery",
+      longitude: 10.3,
+      latitude: 20.3,
+      featureType: "poi",
+    };
+    const battery: Place = { ...theBattery, name: "Battery" };
+    expect(resolvedPlace(choosePlace("The Rooms", [theRooms]))).toEqual(theRooms);
+    expect(resolvedPlace(choosePlace("Rooms", [theRooms]))).toEqual(theRooms);
+    expect(resolvedPlace(choosePlace("The Rooms", [rooms]))).toEqual(rooms);
+    expect(resolvedPlace(choosePlace("The Battery", [theBattery]))).toEqual(
+      theBattery,
+    );
+    expect(resolvedPlace(choosePlace("Battery", [theBattery]))).toEqual(
+      theBattery,
+    );
+    expect(resolvedPlace(choosePlace("The Battery", [battery]))).toEqual(battery);
+  });
+
+  it("does not match a bare the query", () => {
+    const theRooms: Place = {
+      name: "The Rooms",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+    };
+    clarificationOf(choosePlace("the", [theRooms]));
+    clarificationOf(choosePlace("The", [{ ...theRooms, name: "The" }]));
+  });
+
+  it("keeps street identity matching for 12 Dock St unchanged", () => {
+    expect(
+      resolvedPlace(
+        choosePlace("12 Dock St, St. John's, NL", [dockStreetAddress]),
+      ),
+    ).toEqual(dockStreetAddress);
+    clarificationOf(
+      choosePlace("the 12 Dock St, St. John's, NL", [dockStreetAddress]),
+    );
+  });
 });

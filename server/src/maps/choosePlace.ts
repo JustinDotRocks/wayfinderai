@@ -110,13 +110,26 @@ function nameMatch(queryText: string, place: Place): NameMatch {
 
   const normalizedPhrase = normalizePlaceText(phrase);
   const normalizedName = normalizePlaceText(place.name);
-  if (normalizedName === normalizedPhrase) {
+  if (normalizedPhrase === "the") {
+    return "none";
+  }
+  const comparablePhrase = stripOptionalLeadingThe(normalizedPhrase);
+  const comparableName = stripOptionalLeadingThe(normalizedName);
+  if (comparableName === comparablePhrase) {
     return "exact";
   }
-  if (hasPhrase(normalizedName, normalizedPhrase)) {
+  if (hasPhrase(comparableName, comparablePhrase)) {
     return "partial";
   }
   return "none";
+}
+
+function stripOptionalLeadingThe(value: string): string {
+  if (!value.startsWith("the ")) {
+    return value;
+  }
+  const remainder = value.slice(4).trim();
+  return remainder === "" ? value : remainder;
 }
 
 function regionMatches(queryText: string, place: Place): boolean {

@@ -3,14 +3,17 @@ import {
   collapseDuplicatePlaces,
   nameMatchKind,
   normalizePlaceText,
+  placePhrase,
   qualifierStatus,
   requiredQualifiers,
+  uniquePlaceLabels,
 } from "./choosePlace.js";
 import {
   applyLocalityRule,
   createReverseLookupSession,
   isQualifiedQuery,
   matchesActiveRegion,
+  matchesActiveRegionCountry,
   municipalityName,
   namedPlaceClarification,
   namedPlaceWhichClarification,
@@ -18,9 +21,11 @@ import {
   relativePlaceMatch,
   verifyPlaceGeographyOrKeep,
   type NamedLookupContext,
+  type ReverseLookupSession,
 } from "./geography.js";
 import type {
   Coordinates,
+  GeographicArea,
   MapboxAdapter,
   Place,
   PlaceChoice,
@@ -203,6 +208,16 @@ export async function lookupNamedPlace(
     }
   }
 
+  if (exactCandidates.length === 0 && partialCandidates.length === 0) {
+    return offerVerifiedFallbackHits(
+      queryText,
+      places,
+      reverse,
+      lookupContext.activeArea,
+      qualified,
+    );
+  }
+
   for (const candidate of partialCandidates) {
     const verification = await verifyPlaceGeographyOrKeep(candidate, reverse, {
       qualifiers: qualified,
@@ -243,4 +258,73 @@ export async function lookupNamedPlace(
     labelPlaces,
     fallback.question.startsWith("Please confirm") || labelPlaces.length > 0,
   );
+}
+
+async function offerVerifiedFallbackHits(
+  queryText: string,
+  places: Place[],
+  reverse: ReverseLookupSession,
+  activeArea: GeographicArea | undefined,
+  qualified: boolean,
+): Promise<PlaceChoice> {
+  if (normalizePlaceText(placePhrase(queryText)) === "the") {
+    return namedPlaceClarification(queryText, [], true);
+  }
+
+  const kept: Place[] = [];
+  for (const hit of places) {
+    const verification = await verifyPlaceGeographyOrKeep(hit, reverse, {
+      qualifiers: qualified,
+      queryText,
+    });
+    if (verification.status === "exhausted") {
+      break;
+    }
+    if (verification.status !== "verified") {
+      continue;
+    }
+    const place = verification.place;
+    if (
+      qualified &&
+      requiredQualifiers(queryText).some(
+        (qualifier) => qualifierStatus(place, qualifier) !== "match",
+      )
+    ) {
+      continue;
+    }
+    if (!fallbackHitInActiveArea(queryText, place, activeArea, places)) {
+      continue;
+    }
+    kept.push(place);
+  }
+
+  const distinct = collapseDuplicatePlaces(kept);
+  if (distinct.length === 0 || !uniquePlaceLabels(distinct)) {
+    return namedPlaceClarification(queryText, [], true);
+  }
+  return namedPlaceClarification(queryText, distinct, true);
+}
+
+function fallbackHitInActiveArea(
+  queryText: string,
+  place: Place,
+  activeArea: GeographicArea | undefined,
+  responsePlaces: Place[],
+): boolean {
+  const activeMunicipality = activeArea?.municipality;
+  if (activeMunicipality) {
+    if (!applyLocalityRule(queryText, place, activeArea, responsePlaces)) {
+      return false;
+    }
+    const candidateMunicipality = municipalityName(place);
+    return Boolean(
+      candidateMunicipality &&
+        normalizePlaceText(candidateMunicipality) ===
+          normalizePlaceText(activeMunicipality),
+    );
+  }
+  if (activeArea) {
+    return matchesActiveRegionCountry(place, activeArea);
+  }
+  return true;
 }

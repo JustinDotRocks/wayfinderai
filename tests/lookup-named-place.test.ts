@@ -669,3 +669,272 @@ describe("lookupNamedPlace same-name locality", () => {
     ).resolves.toMatchObject({ status: "resolved", place: namedTown });
   });
 });
+
+describe("lookupNamedPlace optional the and fallback confirmation", () => {
+  const harborMall: Place = {
+    name: "Harbor Mall",
+    longitude: 10.2,
+    latitude: 20.2,
+    featureType: "poi",
+    placeName: "Harbor City",
+    ...coastContext,
+  };
+  const theHarborMall: Place = {
+    ...harborMall,
+    name: "The Harbor Mall",
+  };
+  const observationDeck: Place = {
+    name: "Harbor Observation Deck",
+    longitude: 10.2,
+    latitude: 20.2,
+    featureType: "poi",
+    placeName: "Harbor City",
+    ...coastContext,
+  };
+
+  it("resolves the Harbor Mall to Harbor Mall in the active area", async () => {
+    const adapter = createMockAdapter(async () => [harborMall]);
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "the Harbor Mall",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: harborMall });
+  });
+
+  it("resolves Harbor Mall to The Harbor Mall in the active area", async () => {
+    const adapter = createMockAdapter(async () => [theHarborMall]);
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "Harbor Mall",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: theHarborMall });
+  });
+
+  it("resolves The Rooms and Rooms, and The Battery and Battery", async () => {
+    const theRooms: Place = {
+      name: "The Rooms",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+      placeName: "Harbor City",
+      ...coastContext,
+    };
+    const rooms: Place = { ...theRooms, name: "Rooms", longitude: 10.3 };
+    const theBattery: Place = {
+      name: "The Battery",
+      longitude: 10.4,
+      latitude: 20.4,
+      featureType: "poi",
+      placeName: "Harbor City",
+      ...coastContext,
+    };
+    const battery: Place = { ...theBattery, name: "Battery", longitude: 10.5 };
+
+    await expect(
+      lookupNamedPlace(
+        createMockAdapter(async () => [theRooms]),
+        "Rooms",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: theRooms });
+    await expect(
+      lookupNamedPlace(
+        createMockAdapter(async () => [rooms]),
+        "The Rooms",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: rooms });
+    await expect(
+      lookupNamedPlace(
+        createMockAdapter(async () => [theBattery]),
+        "Battery",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: theBattery });
+    await expect(
+      lookupNamedPlace(
+        createMockAdapter(async () => [battery]),
+        "The Battery",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: battery });
+  });
+
+  it("does not match bare the or offer unrelated Mapbox hits", async () => {
+    const theRooms: Place = {
+      name: "The Rooms",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+      placeName: "Harbor City",
+      ...coastContext,
+    };
+    const adapter = createMockAdapter(async () => [theRooms, observationDeck]);
+    const result = await lookupNamedPlace(
+      adapter,
+      "the",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.options).toEqual(["I will type the place name"]);
+      expect(result.options.join(" ")).not.toContain("The Rooms");
+      expect(result.options.join(" ")).not.toContain("Harbor Observation Deck");
+    }
+  });
+
+  it("offers a verified in-area shorthand hit as confirmation without resolving", async () => {
+    const adapter = createMockAdapter(async () => [observationDeck]);
+    const result = await lookupNamedPlace(
+      adapter,
+      "North Lookout",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toMatch(/^Please confirm the place/);
+      expect(result.options.join(" ")).toContain("Harbor Observation Deck");
+      expect(result.options).toContain("I will type the place name");
+    }
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+  });
+
+  it("never exceeds the reverse budget while offering fallback hits", async () => {
+    const hits: Place[] = Array.from({ length: 9 }, (_, index) => ({
+      name: `Harbor Annex ${index + 1}`,
+      longitude: 10.2 + index * 0.01,
+      latitude: 20.2 + index * 0.01,
+      featureType: "poi",
+    }));
+    const adapter = createMockAdapter(async () => hits);
+    adapter.reverseGeocode = vi.fn(async () => ({
+      municipality: "Harbor City",
+      regionName: "Coast Region",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    }));
+
+    const result = await lookupNamedPlace(adapter, "North Lookout, Coast Region");
+    expect(result.status).toBe("clarification");
+    expect(adapter.reverseGeocode).toHaveBeenCalledTimes(8);
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+  });
+
+  it("omits a distant out-of-area hit from fallback options", async () => {
+    const distant: Place = {
+      name: "Far Town",
+      longitude: 50.1,
+      latitude: 60.1,
+      featureType: "place",
+      placeName: "Far Town",
+      regionName: "Other Region",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    };
+    const adapter = createMockAdapter(async () => [observationDeck, distant]);
+    const result = await lookupNamedPlace(
+      adapter,
+      "North Lookout",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.options.join(" ")).toContain("Harbor Observation Deck");
+      expect(result.options.join(" ")).not.toContain("Far Town");
+      expect(result.options).toContain("I will type the place name");
+    }
+  });
+
+  it("omits a conflicting-region fallback hit for a qualified query with no active area", async () => {
+    const localHit: Place = {
+      name: "Harbor Observation Deck",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+      placeName: "Harbor City",
+      ...coastContext,
+    };
+    const conflictHit: Place = {
+      name: "Ridge Observation Deck",
+      longitude: 50.1,
+      latitude: 60.1,
+      featureType: "poi",
+      placeName: "Far Town",
+      regionName: "Other Region",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    };
+    const adapter = createMockAdapter(async () => [localHit, conflictHit]);
+    const result = await lookupNamedPlace(
+      adapter,
+      "North Lookout, Coast Region",
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.options.join(" ")).toContain("Harbor Observation Deck");
+      expect(result.options.join(" ")).not.toContain("Ridge Observation Deck");
+      expect(result.options).toContain("I will type the place name");
+    }
+  });
+
+  it("falls back to a typed name when fallback labels are not unique", async () => {
+    const left: Place = {
+      name: "Harbor Observation Deck",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+      mapboxId: "poi.one",
+      placeName: "Harbor City",
+      ...coastContext,
+    };
+    const right: Place = {
+      ...left,
+      longitude: 10.3,
+      latitude: 20.3,
+      mapboxId: "poi.two",
+    };
+    const adapter = createMockAdapter(async () => [left, right]);
+    const result = await lookupNamedPlace(
+      adapter,
+      "North Lookout",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.options).toEqual(["I will type the place name"]);
+    }
+  });
+
+  it("falls back to a typed name when no fallback hit verifies", async () => {
+    const unverified: Place = {
+      name: "Harbor Observation Deck",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+    };
+    const adapter = createMockAdapter(async () => [unverified]);
+    adapter.reverseGeocode = vi.fn(async () => null);
+    const result = await lookupNamedPlace(
+      adapter,
+      "North Lookout, Coast Region",
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.options).toEqual(["I will type the place name"]);
+    }
+  });
+});
