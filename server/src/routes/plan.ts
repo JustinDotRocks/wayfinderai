@@ -6,12 +6,18 @@ import {
 } from "../db/logEvaluationEvent.js";
 import { saveDraftTrip } from "../db/saveDraftTrip.js";
 import {
+  createReverseLookupSession,
   PlaceClarificationError,
+  PLAN_REVERSE_BUDGET,
+  resolvePlanningArea,
   type MapboxAdapter,
+  type ResolvedPlanningArea,
+  type ReverseLookupSession,
 } from "../maps/index.js";
 import type { ModelAdapter } from "../models/index.js";
 import { OrchestratorError } from "../orchestrator/errors.js";
 import {
+  PLANNING_AREA_FIELD_MAX_LENGTH,
   STARTING_ADDRESS_MAX_LENGTH,
   TRIP_REQUEST_MAX_LENGTH,
 } from "../orchestrator/limits.js";
@@ -42,17 +48,32 @@ const startingAddressSchema = z
     return value;
   });
 
+const planningAreaFieldSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PLANNING_AREA_FIELD_MAX_LENGTH);
+
+const planningAreaSchema = z
+  .strictObject({
+    municipality: planningAreaFieldSchema,
+    region: planningAreaFieldSchema.optional(),
+  })
+  .optional();
+
 export const planRequestSchema = z.discriminatedUnion("locationOn", [
   z.strictObject({
     tripRequest: tripRequestSchema,
     startingAddress: startingAddressSchema,
     locationOn: z.literal(true),
     currentLocation: currentLocationSchema,
+    planningArea: planningAreaSchema,
   }),
   z.strictObject({
     tripRequest: tripRequestSchema,
     startingAddress: startingAddressSchema,
     locationOn: z.literal(false),
+    planningArea: planningAreaSchema,
   }),
 ]);
 
@@ -112,12 +133,54 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
             latitude: parsed.data.currentLocation.latitude,
           }
         : undefined;
+      const mapboxAdapter = await getMapboxAdapter(deps);
+      const reverse: ReverseLookupSession = createReverseLookupSession(
+        mapboxAdapter,
+        PLAN_REVERSE_BUDGET,
+      );
+      let resolvedPlanningArea: ResolvedPlanningArea | undefined;
+      if (parsed.data.planningArea) {
+        const planningLookup = await resolvePlanningArea(
+          mapboxAdapter,
+          parsed.data.planningArea.municipality,
+          parsed.data.planningArea.region,
+          reverse,
+        );
+        if (planningLookup.status === "clarification") {
+          try {
+            await logLivePlan({
+              startedAt,
+              toolCalls,
+              outcome: "clarification",
+            });
+          } catch {
+            // Return the clarification even if evaluation logging fails.
+          }
+          res.status(200).json({
+            status: "clarification",
+            clarification: {
+              question: planningLookup.question,
+              options: planningLookup.options,
+            },
+          });
+          return;
+        }
+        resolvedPlanningArea = {
+          area: planningLookup.area,
+          coordinates: {
+            longitude: planningLookup.place.longitude,
+            latitude: planningLookup.place.latitude,
+          },
+        };
+      }
       const draft = await resolvePlan(
         result.plan,
-        await getMapboxAdapter(deps),
+        mapboxAdapter,
         currentLocation,
         toolCalls,
         parsed.data.startingAddress,
+        resolvedPlanningArea,
+        reverse,
       );
       if (draft.status === "clarification") {
         try {

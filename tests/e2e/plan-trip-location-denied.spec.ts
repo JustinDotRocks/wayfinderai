@@ -23,6 +23,8 @@ test('shows the starting address fallback when location is denied', async ({
   await expect(page.getByRole('heading', { name: 'Plan a trip' })).toBeVisible()
   await expect(page.getByText('Location is off')).toBeVisible()
   await expect(page.getByLabel('Starting address')).toBeVisible()
+  await expect(page.getByLabel('City or town')).toBeVisible()
+  await expect(page.getByLabel('Province or region')).toBeVisible()
   await expect(page.locator('#starting-address')).toBeVisible()
   await expect(page.locator('.trip-map')).toBeVisible()
   await expect(page.getByText('Mapbox public token is missing.')).toBeVisible()

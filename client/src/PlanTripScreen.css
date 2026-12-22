@@ -31,7 +31,8 @@
   resize: vertical;
 }
 
-.location-status {
+.location-status,
+.planning-area-status {
   margin: 0;
 }
 

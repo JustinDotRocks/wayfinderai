@@ -1,10 +1,16 @@
 import type { ZodType } from "zod";
 import {
   lookupNamedPlace,
+  nearbyClarification,
+  nearbyHitPassesLocality,
   PlaceClarificationError,
+  verifyPlaceGeographyOrKeep,
   type Coordinates,
+  type GeographicArea,
   type MapboxAdapter,
+  type NamedLookupContext,
   type Place,
+  type ReverseLookupSession,
 } from "../maps/index.js";
 import { ToolRegistryError } from "./errors.js";
 import {
@@ -18,6 +24,9 @@ export type ToolContext = {
   resolvedPlaces?: Record<string, Coordinates>;
   proximity?: Coordinates;
   placeCache?: Record<string, Place>;
+  reverse?: ReverseLookupSession;
+  activeArea?: GeographicArea;
+  lookupContext?: NamedLookupContext;
 };
 
 const CURRENT_LOCATION = "current location";
@@ -70,12 +79,68 @@ async function runSearchNearbyPlaces(
     searchNearbyPlacesArgsSchema,
     args,
   );
-  const proximity = await resolveCoordinates(adapter, nearQueryText, context);
-  return adapter.searchNearbyPlaces({
+  const anchorPlace = await resolveAnchorPlace(adapter, nearQueryText, context);
+  let verifiedAnchor = anchorPlace;
+  if (context?.reverse) {
+    const verification = await verifyPlaceGeographyOrKeep(
+      anchorPlace,
+      context.reverse,
+      {
+        locality: true,
+        queryText: nearQueryText,
+      },
+    );
+    if (verification.status === "verified") {
+      verifiedAnchor = verification.place;
+    }
+  }
+
+  const hits = await adapter.searchNearbyPlaces({
     query: queryText,
-    longitude: proximity.longitude,
-    latitude: proximity.latitude,
+    longitude: verifiedAnchor.longitude,
+    latitude: verifiedAnchor.latitude,
   });
+
+  if (!context?.reverse) {
+    return hits;
+  }
+
+  const kept: Place[] = [];
+  for (const hit of hits) {
+    let verifiedHit = hit;
+    const verification = await verifyPlaceGeographyOrKeep(hit, context.reverse, {
+      locality: true,
+      queryText,
+    });
+    if (verification.status === "exhausted" || verification.status === "unverified") {
+      continue;
+    }
+    if (verification.status === "rejected") {
+      continue;
+    }
+    verifiedHit = verification.place;
+    if (
+      nearbyHitPassesLocality(
+        verifiedHit,
+        verifiedAnchor,
+        queryText,
+        nearQueryText,
+        hits,
+        context.activeArea,
+      )
+    ) {
+      kept.push(verifiedHit);
+    }
+  }
+
+  if (kept.length === 0) {
+    const clarification = nearbyClarification(queryText, nearQueryText);
+    throw new PlaceClarificationError(
+      clarification.question,
+      clarification.options,
+    );
+  }
+  return kept;
 }
 
 async function runComputeRoute(
@@ -95,6 +160,67 @@ async function runComputeRoute(
     points.push(await resolveCoordinates(adapter, queryText, context));
   }
   return adapter.computeRoute(points);
+}
+
+async function resolveAnchorPlace(
+  adapter: MapboxAdapter,
+  queryText: string,
+  context: ToolContext | undefined,
+): Promise<Place> {
+  if (isCurrentLocation(queryText)) {
+    const location = context?.currentLocation;
+    if (!location) {
+      throw new ToolRegistryError(
+        "missing_location",
+        "Current location requires a GPS fix",
+      );
+    }
+    return {
+      name: "Current location",
+      longitude: location.longitude,
+      latitude: location.latitude,
+      ...(context?.activeArea?.municipality
+        ? { placeName: context.activeArea.municipality }
+        : {}),
+      ...(context?.activeArea?.regionName
+        ? { regionName: context.activeArea.regionName }
+        : {}),
+      ...(context?.activeArea?.regionCode
+        ? { regionCode: context.activeArea.regionCode }
+        : {}),
+      ...(context?.activeArea?.countryName
+        ? { countryName: context.activeArea.countryName }
+        : {}),
+      ...(context?.activeArea?.countryCode
+        ? { countryCode: context.activeArea.countryCode }
+        : {}),
+    };
+  }
+
+  const cached = lookupCachedPlace(queryText, context?.placeCache);
+  if (cached) {
+    return cached;
+  }
+
+  const lookup = await lookupNamedPlace(
+    adapter,
+    queryText,
+    context?.proximity,
+    context?.lookupContext ??
+      (context?.reverse
+        ? {
+            reverse: context.reverse,
+            ...(context.activeArea ? { activeArea: context.activeArea } : {}),
+          }
+        : undefined),
+  );
+  if (lookup.status === "clarification") {
+    throw new PlaceClarificationError(lookup.question, lookup.options);
+  }
+  if (context?.placeCache) {
+    context.placeCache[normalizeQuery(queryText)] = lookup.place;
+  }
+  return lookup.place;
 }
 
 async function resolveCoordinates(
@@ -132,9 +258,18 @@ async function resolveCoordinates(
     return cached;
   }
 
-  const lookup = context?.proximity
-    ? await lookupNamedPlace(adapter, queryText, context.proximity)
-    : await lookupNamedPlace(adapter, queryText);
+  const lookup = await lookupNamedPlace(
+    adapter,
+    queryText,
+    context?.proximity,
+    context?.lookupContext ??
+      (context?.reverse
+        ? {
+            reverse: context.reverse,
+            ...(context.activeArea ? { activeArea: context.activeArea } : {}),
+          }
+        : undefined),
+  );
   if (lookup.status === "clarification") {
     throw new PlaceClarificationError(lookup.question, lookup.options);
   }

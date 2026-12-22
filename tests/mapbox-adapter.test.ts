@@ -162,6 +162,112 @@ describe("Mapbox adapter", () => {
     ]);
   });
 
+  it("maps a place feature name into placeName when context.place is absent", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-79.38, 43.65] },
+            properties: {
+              name: "Toronto",
+              feature_type: "place",
+              context: {
+                region: { name: "Ontario" },
+                country: { name: "Canada" },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Toronto")).resolves.toEqual([
+      {
+        name: "Toronto",
+        longitude: -79.38,
+        latitude: 43.65,
+        featureType: "place",
+        placeName: "Toronto",
+        regionName: "Ontario",
+        countryName: "Canada",
+      },
+    ]);
+  });
+
+  it("maps a locality feature name into localityName when no place name is present", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-46.65, 52.95] },
+            properties: {
+              name: "Harbour Locality",
+              feature_type: "locality",
+              context: {
+                region: { name: "Coast Region" },
+                country: { name: "Exampleland" },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Harbour Locality")).resolves.toEqual([
+      {
+        name: "Harbour Locality",
+        longitude: -46.65,
+        latitude: 52.95,
+        featureType: "locality",
+        localityName: "Harbour Locality",
+        regionName: "Coast Region",
+        countryName: "Exampleland",
+      },
+    ]);
+  });
+
+  it("does not copy a locality feature name when a place name is present", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-46.65, 52.95] },
+            properties: {
+              name: "Harbour Locality",
+              feature_type: "locality",
+              context: {
+                place: { name: "Harbor City" },
+                region: { name: "Coast Region" },
+                country: { name: "Exampleland" },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Harbour Locality")).resolves.toEqual([
+      {
+        name: "Harbour Locality",
+        longitude: -46.65,
+        latitude: 52.95,
+        featureType: "locality",
+        placeName: "Harbor City",
+        regionName: "Coast Region",
+        countryName: "Exampleland",
+      },
+    ]);
+  });
+
   it("sends qualified near after the first comma when no trip point exists", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse({ type: "FeatureCollection", features: [] }),
@@ -386,6 +492,79 @@ describe("Mapbox adapter", () => {
     expect(requested.includes("permanent=false") || !requested.includes("permanent=")).toBe(
       true,
     );
+  });
+
+  it("maps reverse geocoding from nested context and administrative features", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            properties: {
+              feature_type: "address",
+              name: "12 Dock Street",
+              context: {
+                place: { name: "Harbor City" },
+                region: {
+                  name: "Coast Region",
+                  region_code: "CR",
+                  region_code_full: "EX-CR",
+                },
+                country: { name: "Exampleland", country_code: "EX" },
+              },
+            },
+          },
+          {
+            type: "Feature",
+            properties: {
+              feature_type: "place",
+              name: "Harbor City",
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(
+      adapter.reverseGeocode({ longitude: 10.25, latitude: 20.5 }),
+    ).resolves.toEqual({
+      municipality: "Harbor City",
+      regionName: "Coast Region",
+      regionCode: "CR",
+      regionCodeFull: "EX-CR",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    });
+    const requested = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(requested.pathname).toBe("/search/geocode/v6/reverse");
+    expect(requested.searchParams.get("longitude")).toBe("10.25");
+    expect(requested.searchParams.get("latitude")).toBe("20.5");
+    expect(requested.searchParams.get("language")).toBe("en");
+  });
+
+  it("returns null when reverse geocoding has no administrative area", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+    await expect(
+      adapter.reverseGeocode({ longitude: 10.25, latitude: 20.5 }),
+    ).resolves.toBeNull();
+  });
+
+  it("sends planning-area types only when requested", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+    await adapter.geocodePlace("Harbor City", undefined, {
+      types: "place,locality",
+    });
+    const requested = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(requested.searchParams.get("types")).toBe("place,locality");
+    expect(requested.searchParams.get("proximity")).toBeNull();
   });
 
   it("never calls the live Mapbox network", async () => {

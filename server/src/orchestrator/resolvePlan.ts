@@ -1,10 +1,24 @@
 import {
+  areaFromPlace,
+  createReverseLookupSession,
+  isAdministrativeFeature,
+  isCurrentLocationQuery,
+  isQualifiedQuery,
   lookupNamedPlace,
+  MapboxAdapterError,
+  municipalityName,
+  namesMunicipality,
+  PLAN_REVERSE_BUDGET,
   PlaceClarificationError,
+  verifyPlaceGeographyOrKeep,
   type Coordinates,
+  type GeographicArea,
   type MapboxAdapter,
+  type NamedLookupContext,
   type Place,
   type PlaceChoice,
+  type ResolvedPlanningArea,
+  type ReverseLookupSession,
   type Route,
 } from "../maps/index.js";
 import { createToolRegistry, type ToolContext } from "../tools/index.js";
@@ -45,100 +59,298 @@ type NearbyHit = {
   place: Place;
 };
 
+type GeographicState = {
+  reverse: ReverseLookupSession;
+  gpsArea?: GeographicArea;
+  gpsLookupDone: boolean;
+  gpsRequired: boolean;
+  manualArea?: GeographicArea;
+  manualPoint?: Coordinates;
+  startingAddressArea?: GeographicArea;
+  startingAddressPoint?: Coordinates;
+  originArea?: GeographicArea;
+  originPoint?: Coordinates;
+};
+
 export async function resolvePlan(
   plan: TripPlan,
   adapter: MapboxAdapter,
   currentLocation?: Coordinates,
   executedToolCalls: TripPlan["proposedToolCalls"] = [],
   startingAddress?: string,
+  planningArea?: ResolvedPlanningArea,
+  reverse?: ReverseLookupSession,
 ): Promise<PlanResolution> {
   const registry = createToolRegistry(adapter);
   const placeCache: Record<string, Place> = {};
   const nearby: NearbyHit[] = [];
   let proposedRoute = false;
-  let proximity = currentLocation;
 
-  const context = (): ToolContext => ({
-    placeCache,
-    ...(currentLocation ? { currentLocation } : {}),
-    ...(proximity ? { proximity } : {}),
-  });
+  const state: GeographicState = {
+    reverse: reverse ?? createReverseLookupSession(adapter, PLAN_REVERSE_BUDGET),
+    gpsLookupDone: false,
+    gpsRequired: false,
+    ...(planningArea
+      ? { manualArea: planningArea.area, manualPoint: planningArea.coordinates }
+      : {}),
+  };
 
   const rememberPlace = (queryText: string, place: Place) => {
     placeCache[normalize(queryText)] = place;
   };
 
-  if (!currentLocation) {
-    const originIsCurrentLocation =
-      normalize(plan.origin.queryText) === "current location";
-    const seedQuery = startingAddress
-      ? startingAddress
-      : originIsCurrentLocation
-        ? undefined
-        : plan.origin.queryText;
-    if (seedQuery) {
-      const seedCall = {
-        name: "geocodePlace" as const,
-        arguments: { queryText: seedQuery },
-      };
-      executedToolCalls.push(seedCall);
-      let seedLookup: PlaceChoice;
-      try {
-        seedLookup = await lookupNamedPlace(adapter, seedQuery);
-      } catch (error) {
-        return clarificationOrThrow(error);
+  proposedRoute = plan.proposedToolCalls.some(
+    (call) => call.name === "computeRoute",
+  );
+
+  const lookupContext = (
+    queryText: string,
+    originLookup: boolean,
+    existingPlaces?: Place[],
+    includeGpsArea = true,
+  ): NamedLookupContext => ({
+    reverse: state.reverse,
+    ...(existingPlaces ? { existingPlaces } : {}),
+    ...activeAreaFor(
+      queryText,
+      originLookup,
+      state,
+      currentLocation,
+      includeGpsArea,
+    ),
+  });
+
+  const ensureGpsGeography = async (): Promise<void> => {
+    if (
+      !currentLocation ||
+      planningArea ||
+      startingAddress ||
+      state.gpsLookupDone
+    ) {
+      return;
+    }
+    state.gpsLookupDone = true;
+    state.gpsRequired = true;
+    const gpsLookup = await state.reverse.lookup(currentLocation);
+    if (gpsLookup.status === "ok" && gpsLookup.area) {
+      state.gpsArea = gpsLookup.area;
+      if (isCurrentLocationQuery(plan.origin.queryText)) {
+        state.originArea = gpsLookup.area;
       }
-      if (seedLookup.status === "clarification") {
-        return toPlanClarification(seedLookup);
+    }
+  };
+
+    const proximityFor = (
+    queryText: string,
+    originLookup: boolean,
+  ): Coordinates | undefined => {
+    if (isQualifiedQuery(queryText) || isCurrentLocationQuery(queryText)) {
+      return undefined;
+    }
+    if (
+      state.startingAddressPoint &&
+      normalize(queryText) !== normalize(startingAddress ?? "")
+    ) {
+      return state.startingAddressPoint;
+    }
+    if (
+      !originLookup &&
+      state.originPoint &&
+      !isCurrentLocationQuery(plan.origin.queryText) &&
+      normalize(queryText) !== normalize(plan.origin.queryText)
+    ) {
+      return state.originPoint;
+    }
+    if (state.manualPoint) {
+      return state.manualPoint;
+    }
+    return currentLocation;
+  };
+
+  const resolveNamed = async (
+    queryText: string,
+    originLookup: boolean,
+  ): Promise<PlanClarification | Place> => {
+    if (isCurrentLocationQuery(queryText)) {
+      if (!currentLocation) {
+        throw unresolvedPlace();
       }
-      rememberPlace(seedQuery, seedLookup.place);
-      proximity = {
-        longitude: seedLookup.place.longitude,
-        latitude: seedLookup.place.latitude,
+      return {
+        name: "Current location",
+        longitude: currentLocation.longitude,
+        latitude: currentLocation.latitude,
       };
     }
-  }
+    const cached = lookupCachedPlace(queryText, placeCache);
+    if (cached) {
+      return cached;
+    }
+    const proximity = proximityFor(queryText, originLookup);
+    const places = await fetchNamedPlaces(adapter, queryText, proximity);
+    const needsGps = gpsContextNeeded(
+      queryText,
+      originLookup,
+      state,
+      currentLocation,
+    );
+    let namedLookup: PlaceChoice;
+    if (needsGps && state.gpsLookupDone) {
+      namedLookup = await lookupNamedPlace(
+        adapter,
+        queryText,
+        proximity,
+        lookupContext(queryText, originLookup, places, true),
+      );
+    } else {
+      namedLookup = await lookupNamedPlace(
+        adapter,
+        queryText,
+        proximity,
+        lookupContext(queryText, originLookup, places, false),
+      );
+      if (needsGps && !decidedWithoutGps(queryText, namedLookup)) {
+        await ensureGpsGeography();
+        namedLookup = await lookupNamedPlace(
+          adapter,
+          queryText,
+          proximity,
+          lookupContext(queryText, originLookup, places, true),
+        );
+      }
+    }
+    if (namedLookup.status === "clarification") {
+      return toPlanClarification(namedLookup);
+    }
+    rememberPlace(queryText, namedLookup.place);
+    return namedLookup.place;
+  };
 
-  for (const call of plan.proposedToolCalls) {
-    if (call.name === "computeRoute") {
-      proposedRoute = true;
-      continue;
+  try {
+    if (!currentLocation) {
+      const originIsCurrentLocation = isCurrentLocationQuery(plan.origin.queryText);
+      const seedQuery = startingAddress
+        ? startingAddress
+        : originIsCurrentLocation
+          ? undefined
+          : plan.origin.queryText;
+      if (seedQuery) {
+        const seedCall = {
+          name: "geocodePlace" as const,
+          arguments: { queryText: seedQuery },
+        };
+        executedToolCalls.push(seedCall);
+        const seedLookup = await resolveNamed(seedQuery, true);
+        if (isClarification(seedLookup)) {
+          return seedLookup;
+        }
+        const area = await areaForResolvedPlace(seedLookup, state.reverse);
+        if (startingAddress) {
+          state.startingAddressArea = area;
+          state.startingAddressPoint = {
+            longitude: seedLookup.longitude,
+            latitude: seedLookup.latitude,
+          };
+        } else {
+          state.originArea = area;
+          state.originPoint = {
+            longitude: seedLookup.longitude,
+            latitude: seedLookup.latitude,
+          };
+        }
+      }
+    } else if (!isCurrentLocationQuery(plan.origin.queryText)) {
+      const originResult = await resolveNamed(plan.origin.queryText, true);
+      if (isClarification(originResult)) {
+        return originResult;
+      }
+      state.originArea = await areaForResolvedPlace(originResult, state.reverse);
+      state.originPoint = {
+        longitude: originResult.longitude,
+        latitude: originResult.latitude,
+      };
+    } else if (currentLocation) {
+      state.originPoint = currentLocation;
+      if (state.gpsArea) {
+        state.originArea = state.gpsArea;
+      }
     }
 
-    executedToolCalls.push(call);
-
-    if (call.name === "geocodePlace") {
-      const cached = lookupCachedPlace(call.arguments.queryText, placeCache);
-      if (cached) {
+    for (const call of plan.proposedToolCalls) {
+      if (call.name === "computeRoute") {
+        continue;
+      }
+      if (call.name === "geocodePlace") {
+        const queryText = call.arguments.queryText;
+        executedToolCalls.push(call);
+        if (lookupCachedPlace(queryText, placeCache)) {
+          continue;
+        }
+        const originLookup =
+          normalize(queryText) === normalize(plan.origin.queryText);
+        const namedLookup = await resolveNamed(queryText, originLookup);
+        if (isClarification(namedLookup)) {
+          return namedLookup;
+        }
+        if (originLookup && !state.originArea) {
+          state.originArea = await areaForResolvedPlace(
+            namedLookup,
+            state.reverse,
+          );
+          state.originPoint = {
+            longitude: namedLookup.longitude,
+            latitude: namedLookup.latitude,
+          };
+        }
         continue;
       }
 
-      let namedLookup: PlaceChoice;
-      try {
-        namedLookup = proximity
-          ? await lookupNamedPlace(adapter, call.arguments.queryText, proximity)
-          : await lookupNamedPlace(adapter, call.arguments.queryText);
-      } catch (error) {
-        return clarificationOrThrow(error);
+      executedToolCalls.push(call);
+      if (
+        !isCurrentLocationQuery(call.arguments.nearQueryText) &&
+        !lookupCachedPlace(call.arguments.nearQueryText, placeCache)
+      ) {
+        const anchorLookup = await resolveNamed(
+          call.arguments.nearQueryText,
+          false,
+        );
+        if (isClarification(anchorLookup)) {
+          return anchorLookup;
+        }
       }
-      if (namedLookup.status === "clarification") {
-        return toPlanClarification(namedLookup);
+      if (
+        gpsContextNeeded(
+          call.arguments.nearQueryText,
+          false,
+          state,
+          currentLocation,
+        )
+      ) {
+        await ensureGpsGeography();
       }
-      rememberPlace(call.arguments.queryText, namedLookup.place);
-      continue;
+      const context: ToolContext = {
+        placeCache,
+        reverse: state.reverse,
+        lookupContext: lookupContext(call.arguments.nearQueryText, false),
+        ...(currentLocation ? { currentLocation } : {}),
+        ...(proximityFor(call.arguments.nearQueryText, false)
+          ? { proximity: proximityFor(call.arguments.nearQueryText, false) }
+          : {}),
+        ...activeAreaFor(
+          call.arguments.nearQueryText,
+          false,
+          state,
+          currentLocation,
+        ),
+      };
+      const result = await registry.run(call.name, call.arguments, context);
+      nearby.push({
+        queryText: call.arguments.queryText,
+        nearQueryText: call.arguments.nearQueryText,
+        place: requirePlace(result),
+      });
     }
-
-    let result: unknown;
-    try {
-      result = await registry.run(call.name, call.arguments, context());
-    } catch (error) {
-      return clarificationOrThrow(error);
-    }
-    nearby.push({
-      queryText: call.arguments.queryText,
-      nearQueryText: call.arguments.nearQueryText,
-      place: requirePlace(result),
-    });
+  } catch (error) {
+    return clarificationOrThrow(error);
   }
 
   if (!proposedRoute) {
@@ -196,8 +408,10 @@ export async function resolvePlan(
   let routeResult: unknown;
   try {
     routeResult = await registry.run(routeCall.name, routeCall.arguments, {
-      ...context(),
+      placeCache,
       resolvedPlaces,
+      reverse: state.reverse,
+      ...(currentLocation ? { currentLocation } : {}),
     });
   } catch (error) {
     return clarificationOrThrow(error);
@@ -213,6 +427,117 @@ export async function resolvePlan(
   };
 }
 
+function gpsContextNeeded(
+  queryText: string,
+  originLookup: boolean,
+  state: GeographicState,
+  currentLocation: Coordinates | undefined,
+): boolean {
+  if (!currentLocation) {
+    return false;
+  }
+  if (state.manualArea || state.startingAddressArea) {
+    return false;
+  }
+  if (isQualifiedQuery(queryText) || isCurrentLocationQuery(queryText)) {
+    return false;
+  }
+  if (originLookup) {
+    return true;
+  }
+  if (state.originArea && state.originArea !== state.gpsArea) {
+    return false;
+  }
+  return true;
+}
+
+function decidedWithoutGps(queryText: string, lookup: PlaceChoice): boolean {
+  if (lookup.status !== "resolved") {
+    return false;
+  }
+  if (isAdministrativeFeature(lookup.place)) {
+    return true;
+  }
+  const municipality = municipalityName(lookup.place);
+  if (!municipality) {
+    return false;
+  }
+  return namesMunicipality(queryText, municipality, [lookup.place]);
+}
+
+async function fetchNamedPlaces(
+  adapter: MapboxAdapter,
+  queryText: string,
+  proximity: Coordinates | undefined,
+): Promise<Place[]> {
+  if (isQualifiedQuery(queryText)) {
+    return adapter.geocodePlace(queryText);
+  }
+  if (proximity) {
+    return adapter.geocodePlace(queryText, proximity);
+  }
+  return adapter.geocodePlace(queryText);
+}
+
+function activeAreaFor(
+  queryText: string,
+  originLookup: boolean,
+  state: GeographicState,
+  currentLocation: Coordinates | undefined,
+  includeGpsArea = true,
+): { activeArea?: GeographicArea } {
+  if (isQualifiedQuery(queryText)) {
+    return {};
+  }
+  if (originLookup) {
+    if (state.manualArea) {
+      return { activeArea: state.manualArea };
+    }
+    if (includeGpsArea && state.gpsArea) {
+      return { activeArea: state.gpsArea };
+    }
+    return {};
+  }
+  if (state.startingAddressArea) {
+    return { activeArea: state.startingAddressArea };
+  }
+  if (
+    state.originArea &&
+    (includeGpsArea || state.originArea !== state.gpsArea)
+  ) {
+    return { activeArea: state.originArea };
+  }
+  if (state.manualArea) {
+    return { activeArea: state.manualArea };
+  }
+  if (includeGpsArea && state.gpsArea) {
+    return { activeArea: state.gpsArea };
+  }
+  if (currentLocation && state.gpsRequired && !state.gpsArea) {
+    return {};
+  }
+  return {};
+}
+
+async function areaForResolvedPlace(
+  place: Place,
+  reverse: ReverseLookupSession,
+): Promise<GeographicArea> {
+  const verification = await verifyPlaceGeographyOrKeep(place, reverse, {
+    locality: true,
+  });
+  if (verification.status === "verified") {
+    return areaFromPlace(verification.place);
+  }
+  return areaFromPlace(place);
+}
+
+function isClarification(
+  value: PlanClarification | Place,
+): value is PlanClarification {
+  return "status" in value && value.status === "clarification";
+}
+
 function clarificationOrThrow(error: unknown): PlanClarification {
   if (error instanceof PlaceClarificationError) {
     return {
@@ -222,6 +547,9 @@ function clarificationOrThrow(error: unknown): PlanClarification {
         options: error.options,
       },
     };
+  }
+  if (error instanceof MapboxAdapterError) {
+    throw error;
   }
   throw new OrchestratorError("tool_failed", "A map tool failed");
 }
