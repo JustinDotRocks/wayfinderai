@@ -981,6 +981,79 @@ describe("choosePlace", () => {
     ).toEqual(landmark);
   });
 
+  it("asks for two Central Cafe branches when an unaddressed hit is mixed with two numbered addresses", () => {
+    const unaddressed: Place = {
+      name: "Central Cafe",
+      longitude: -52.709,
+      latitude: 47.568,
+      featureType: "poi",
+      fullAddress: "Central Cafe, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-plain",
+      ...newfoundlandContext,
+    };
+    const waterStreet: Place = {
+      name: "Central Cafe",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "poi",
+      fullAddress: "12 Water Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-water",
+      ...newfoundlandContext,
+    };
+    const duckworth: Place = {
+      name: "Central Cafe",
+      longitude: -52.71,
+      latitude: 47.567,
+      featureType: "poi",
+      fullAddress: "40 Duckworth Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-duckworth",
+      ...newfoundlandContext,
+    };
+
+    for (const hits of [
+      [unaddressed, waterStreet, duckworth],
+      [waterStreet, duckworth, unaddressed],
+    ]) {
+      const result = clarificationOf(choosePlace("Central Cafe", hits));
+      expect(result.options).toHaveLength(2);
+      expect(
+        result.options.some((option) => option.includes("12 Water Street")),
+      ).toBe(true);
+      expect(
+        result.options.some((option) => option.includes("40 Duckworth Street")),
+      ).toBe(true);
+    }
+  });
+
+  it("keeps untyped same-name hits with different numbered full addresses separate", () => {
+    const waterStreet: Place = {
+      name: "Central Cafe",
+      longitude: -52.708,
+      latitude: 47.568,
+      fullAddress: "12 Water Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-water",
+      ...newfoundlandContext,
+    };
+    const duckworth: Place = {
+      name: "Central Cafe",
+      longitude: -52.71,
+      latitude: 47.567,
+      fullAddress: "40 Duckworth Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-duckworth",
+      ...newfoundlandContext,
+    };
+    const result = clarificationOf(
+      choosePlace("Central Cafe", [waterStreet, duckworth]),
+    );
+    expect(result.options).toHaveLength(2);
+    expect(result.options.some((option) => option.includes("12 Water Street"))).toBe(
+      true,
+    );
+    expect(
+      result.options.some((option) => option.includes("40 Duckworth Street")),
+    ).toBe(true);
+  });
+
   it("treats a leading the as optional in both directions", () => {
     const harborMall: Place = {
       name: "Harbor Mall",
