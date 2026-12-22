@@ -324,3 +324,19 @@ describe("planTrip orchestrator", () => {
     expect(adapter.complete).not.toHaveBeenCalled();
   });
 });
+
+describe("resolvePlan geographic context", () => {
+  it("does not send coordinates to the model adapter", async () => {
+    const adapter = createMockAdapter(JSON.stringify(completePlan()));
+    await planTrip(
+      {
+        tripRequest: "Drive from downtown to Signal Hill",
+        locationOn: true,
+      },
+      adapter,
+    );
+    expect(JSON.stringify(adapter.complete.mock.calls[0]?.[0])).not.toMatch(
+      /latitude|longitude|planningArea|municipality/,
+    );
+  });
+});

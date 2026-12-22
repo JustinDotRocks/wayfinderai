@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { requestCurrentLocation } from './location.ts'
 import {
   TripMap,
@@ -35,6 +35,12 @@ type DraftPlan = {
   destination: ResolvedPlace
   stops: ResolvedPlace[]
   route: DraftRoute
+}
+
+type DisplayArea = {
+  municipality: string | null
+  region: string | null
+  country: string | null
 }
 
 const PLAN_REQUEST_FAILED = 'Plan request failed'
@@ -222,26 +228,78 @@ function parsePlanSuccess(
   return null
 }
 
+function parseDisplayArea(body: unknown): DisplayArea | null {
+  if (!body || typeof body !== 'object' || !('status' in body)) {
+    return null
+  }
+  if (body.status !== 'resolved' || !('planningArea' in body)) {
+    return null
+  }
+  const planningArea = body.planningArea
+  if (!planningArea || typeof planningArea !== 'object') {
+    return null
+  }
+  const municipality =
+    'municipality' in planningArea &&
+    (typeof planningArea.municipality === 'string' ||
+      planningArea.municipality === null)
+      ? planningArea.municipality
+      : null
+  const region =
+    'region' in planningArea &&
+    (typeof planningArea.region === 'string' || planningArea.region === null)
+      ? planningArea.region
+      : null
+  const country =
+    'country' in planningArea &&
+    (typeof planningArea.country === 'string' || planningArea.country === null)
+      ? planningArea.country
+      : null
+  return { municipality, region, country }
+}
+
+function displayAreaText(area: DisplayArea | null, failed: boolean): string {
+  if (failed) {
+    return 'Planning area could not be detected'
+  }
+  if (!area) {
+    return ''
+  }
+  return [area.municipality, area.region, area.country]
+    .filter((part): part is string => Boolean(part && part.trim() !== ''))
+    .join(', ')
+}
+
 function planRequestBody(
   tripRequest: string,
   locationView: LocationView,
   startingAddress: string,
+  planningArea:
+    | {
+        municipality: string
+        region?: string
+      }
+    | undefined,
 ) {
-  if (locationView.kind === 'on') {
-    return {
-      tripRequest,
-      locationOn: true as const,
-      currentLocation: {
-        latitude: locationView.location.latitude,
-        longitude: locationView.location.longitude,
-      },
-    }
+  const body =
+    locationView.kind === 'on'
+      ? {
+          tripRequest,
+          locationOn: true as const,
+          currentLocation: {
+            latitude: locationView.location.latitude,
+            longitude: locationView.location.longitude,
+          },
+        }
+      : {
+          tripRequest,
+          startingAddress,
+          locationOn: false as const,
+        }
+  if (planningArea) {
+    return { ...body, planningArea }
   }
-  return {
-    tripRequest,
-    startingAddress,
-    locationOn: false as const,
-  }
+  return body
 }
 
 function formatDistance(distanceMeters: number): string {
@@ -263,6 +321,22 @@ function draftStopMarkers(draft: DraftPlan): StopMarker[] {
   }))
 }
 
+async function createSession(): Promise<boolean> {
+  try {
+    const sessionResponse = await fetch('/api/session', {
+      method: 'POST',
+      credentials: 'include',
+    })
+    if (!sessionResponse.ok) {
+      return false
+    }
+    const sessionBody: unknown = await sessionResponse.json()
+    return isSessionOk(sessionBody)
+  } catch {
+    return false
+  }
+}
+
 export function PlanTripScreen() {
   const [request, setRequest] = useState('')
   const [startingAddress, setStartingAddress] = useState('')
@@ -275,6 +349,26 @@ export function PlanTripScreen() {
     null,
   )
   const [draft, setDraft] = useState<DraftPlan | null>(null)
+  const [city, setCity] = useState('')
+  const [region, setRegion] = useState('')
+  const [userChangedArea, setUserChangedArea] = useState(false)
+  const [gpsArea, setGpsArea] = useState<DisplayArea | null>(null)
+  const [gpsAreaFailed, setGpsAreaFailed] = useState(false)
+  const [sessionReady, setSessionReady] = useState(false)
+  const userChangedAreaRef = useRef(false)
+  const gpsLookupStartedRef = useRef(false)
+
+  useEffect(() => {
+    let cancelled = false
+    createSession().then((ok) => {
+      if (!cancelled && ok) {
+        setSessionReady(true)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -301,6 +395,60 @@ export function PlanTripScreen() {
     }
   }, [])
 
+  useEffect(() => {
+    if (
+      locationView.kind !== 'on' ||
+      !sessionReady ||
+      userChangedAreaRef.current ||
+      gpsLookupStartedRef.current
+    ) {
+      return
+    }
+    gpsLookupStartedRef.current = true
+    let cancelled = false
+    fetch('/api/geo/planning-area', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        currentLocation: {
+          latitude: locationView.location.latitude,
+          longitude: locationView.location.longitude,
+        },
+      }),
+    })
+      .then(async (response) => {
+        if (cancelled || userChangedAreaRef.current) {
+          return
+        }
+        if (!response.ok) {
+          setGpsAreaFailed(true)
+          return
+        }
+        const body: unknown = await response.json()
+        if (cancelled || userChangedAreaRef.current) {
+          return
+        }
+        const parsed = parseDisplayArea(body)
+        if (!parsed) {
+          setGpsAreaFailed(true)
+          return
+        }
+        setGpsArea(parsed)
+        setGpsAreaFailed(false)
+        setCity(parsed.municipality ?? '')
+        setRegion(parsed.region ?? '')
+      })
+      .catch(() => {
+        if (!cancelled && !userChangedAreaRef.current) {
+          setGpsAreaFailed(true)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [locationView, sessionReady])
+
   const showStartingAddress = locationView.kind === 'off'
   const currentLocation =
     locationView.kind === 'on' ? locationView.location : null
@@ -316,6 +464,32 @@ export function PlanTripScreen() {
         draft.destination.name,
       ]
     : null
+  const areaStatus = userChangedArea
+    ? city.trim() !== ''
+      ? 'Using the planning area you entered'
+      : 'Planning area cleared'
+    : displayAreaText(gpsArea, gpsAreaFailed)
+
+  function markManualArea(nextCity: string, nextRegion: string) {
+    userChangedAreaRef.current = true
+    setUserChangedArea(true)
+    setCity(nextCity)
+    setRegion(nextRegion)
+    if (nextCity.trim() === '' && nextRegion.trim() === '') {
+      userChangedAreaRef.current = false
+      setUserChangedArea(false)
+      if (gpsArea) {
+        setCity(gpsArea.municipality ?? '')
+        setRegion(gpsArea.region ?? '')
+        setGpsAreaFailed(false)
+        return
+      }
+      if (locationView.kind === 'on' && sessionReady) {
+        gpsLookupStartedRef.current = false
+        setGpsAreaFailed(false)
+      }
+    }
+  }
 
   async function handlePlan() {
     setClarification(null)
@@ -330,33 +504,46 @@ export function PlanTripScreen() {
 
     setPlanning(true)
     try {
-      let sessionResponse: Response
-      try {
-        sessionResponse = await fetch('/api/session', {
-          method: 'POST',
-          credentials: 'include',
-        })
-      } catch {
-        setError(PLAN_REQUEST_FAILED)
-        return
+      if (!sessionReady) {
+        let sessionResponse: Response
+        try {
+          sessionResponse = await fetch('/api/session', {
+            method: 'POST',
+            credentials: 'include',
+          })
+        } catch {
+          setError(PLAN_REQUEST_FAILED)
+          return
+        }
+
+        if (!sessionResponse.ok) {
+          setError(await errorMessageFromResponse(sessionResponse))
+          return
+        }
+
+        let sessionBody: unknown
+        try {
+          sessionBody = await sessionResponse.json()
+        } catch {
+          setError(PLAN_REQUEST_FAILED)
+          return
+        }
+        if (!isSessionOk(sessionBody)) {
+          setError(errorMessageFromBody(sessionBody))
+          return
+        }
+        setSessionReady(true)
       }
 
-      if (!sessionResponse.ok) {
-        setError(await errorMessageFromResponse(sessionResponse))
-        return
-      }
-
-      let sessionBody: unknown
-      try {
-        sessionBody = await sessionResponse.json()
-      } catch {
-        setError(PLAN_REQUEST_FAILED)
-        return
-      }
-      if (!isSessionOk(sessionBody)) {
-        setError(errorMessageFromBody(sessionBody))
-        return
-      }
+      const municipality = city.trim()
+      const regionValue = region.trim()
+      const planningArea =
+        userChangedArea && municipality !== ''
+          ? {
+              municipality,
+              ...(regionValue !== '' ? { region: regionValue } : {}),
+            }
+          : undefined
 
       let planResponse: Response
       try {
@@ -365,7 +552,12 @@ export function PlanTripScreen() {
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(
-            planRequestBody(tripRequest, locationView, startingAddress),
+            planRequestBody(
+              tripRequest,
+              locationView,
+              startingAddress,
+              planningArea,
+            ),
           ),
         })
       } catch {
@@ -429,6 +621,27 @@ export function PlanTripScreen() {
         value={startingAddress}
         onChange={(event) => setStartingAddress(event.target.value)}
       />
+      <label htmlFor="planning-area-city">City or town</label>
+      <input
+        id="planning-area-city"
+        name="planning-area-city"
+        type="text"
+        value={city}
+        onChange={(event) => markManualArea(event.target.value, region)}
+      />
+      <label htmlFor="planning-area-region">Province or region</label>
+      <input
+        id="planning-area-region"
+        name="planning-area-region"
+        type="text"
+        value={region}
+        onChange={(event) => markManualArea(city, event.target.value)}
+      />
+      {areaStatus ? (
+        <p className="planning-area-status" role="status">
+          {areaStatus}
+        </p>
+      ) : null}
       <button type="button" onClick={handlePlan} disabled={planDisabled}>
         Plan
       </button>

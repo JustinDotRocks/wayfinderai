@@ -100,6 +100,7 @@ function createMockAdapter(
   return {
     geocodePlace: vi.fn(geocodePlace),
     searchNearbyPlaces: vi.fn(async () => []),
+    reverseGeocode: vi.fn(async () => null),
     computeRoute: vi.fn(async () => route),
   };
 }
@@ -139,10 +140,7 @@ describe("lookupNamedPlace", () => {
       place: downtownNamedCityNl,
     });
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
-    expect(adapter.geocodePlace).toHaveBeenCalledWith(
-      "downtown St. John's, NL",
-      gpsFix,
-    );
+    expect(adapter.geocodePlace).toHaveBeenCalledWith("downtown St. John's, NL");
   });
 
   it("does not choose Signal Hill for a downtown query", async () => {
@@ -265,5 +263,56 @@ describe("lookupNamedPlace", () => {
       "Manuels River, Conception Bay South, Newfoundland and Labrador",
     );
     expect(result.status).toBe("clarification");
+  });
+
+  it("resolves a bare downtown query to a local name that includes the active municipality", async () => {
+    const downtownHarbor: Place = {
+      name: "Downtown Harbor City",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "neighborhood",
+      placeName: "Harbor City",
+      regionName: "Coast Region",
+      countryName: "Exampleland",
+    };
+    const adapter = createMockAdapter(async () => [downtownHarbor]);
+
+    await expect(
+      lookupNamedPlace(adapter, "downtown", undefined, {
+        reverse: {
+          remaining: () => 8,
+          lookup: async () => ({ status: "ok", area: null }),
+        },
+        activeArea: { municipality: "Harbor City" },
+      }),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownHarbor,
+    });
+  });
+
+  it("reverse-verifies a qualified hit that omitted administrative metadata", async () => {
+    const bareHill: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+    };
+    const adapter = createMockAdapter(async () => [bareHill]);
+    adapter.reverseGeocode = vi.fn(async () => ({
+      municipality: "St. John's",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      countryName: "Canada",
+      countryCode: "CA",
+    }));
+
+    await expect(
+      lookupNamedPlace(adapter, "Signal Hill, NL"),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: { name: "Signal Hill", regionCode: "NL" },
+    });
+    expect(adapter.reverseGeocode).toHaveBeenCalledOnce();
   });
 });

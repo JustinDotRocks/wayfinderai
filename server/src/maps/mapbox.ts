@@ -1,6 +1,9 @@
+import { normalizePlaceText } from "./choosePlace.js";
 import {
   MapboxAdapterError,
   type Coordinates,
+  type GeographicArea,
+  type GeocodePlaceOptions,
   type MapboxAdapter,
   type Place,
   type Route,
@@ -65,6 +68,7 @@ export function createMapboxAdapter(
     async geocodePlace(
       query: string,
       proximity?: Coordinates,
+      options?: GeocodePlaceOptions,
     ): Promise<Place[]> {
       requireQuery(query);
       const params: Record<string, string> = {
@@ -72,6 +76,9 @@ export function createMapboxAdapter(
         limit: "5",
         auto_complete: "false",
       };
+      if (options?.types) {
+        params.types = options.types;
+      }
       if (proximity) {
         params.proximity = `${proximity.longitude},${proximity.latitude}`;
       } else {
@@ -93,6 +100,18 @@ export function createMapboxAdapter(
         limit: "5",
       });
       return mapFeaturesToPlaces(payload);
+    },
+
+    async reverseGeocode(
+      coordinates: Coordinates,
+    ): Promise<GeographicArea | null> {
+      requireCoordinates(coordinates);
+      const payload = await requestJson("/search/geocode/v6/reverse", {
+        longitude: String(coordinates.longitude),
+        latitude: String(coordinates.latitude),
+        language: "en",
+      });
+      return parseReverseGeographicArea(payload);
     },
 
     async computeRoute(points: Coordinates[]): Promise<Route> {
@@ -121,6 +140,18 @@ export function createMapboxAdapter(
 function requireQuery(query: string): void {
   if (query.trim() === "") {
     throw new MapboxAdapterError("invalid_input", "Query must not be empty");
+  }
+}
+
+function requireCoordinates(coordinates: Coordinates): void {
+  if (
+    !Number.isFinite(coordinates.longitude) ||
+    !Number.isFinite(coordinates.latitude)
+  ) {
+    throw new MapboxAdapterError(
+      "invalid_input",
+      "Coordinates must be finite numbers",
+    );
   }
 }
 
@@ -188,6 +219,7 @@ function mapFeatureToPlace(feature: unknown): Place | undefined {
   }
 
   assignContextFields(place, feature.properties);
+  assignCategoryFields(place, feature.properties);
   return place;
 }
 
@@ -225,6 +257,168 @@ function assignContextFields(
     contextField(context.neighborhood, "name"),
   );
   assignOptional(place, "districtName", contextField(context.district, "name"));
+}
+
+function assignCategoryFields(
+  place: Place,
+  properties: Record<string, unknown>,
+): void {
+  const categories = stringList(properties.poi_category);
+  if (categories) {
+    place.poiCategory = categories;
+  }
+  const categoryIds = stringList(properties.poi_category_ids);
+  if (categoryIds) {
+    place.poiCategoryIds = categoryIds;
+  }
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (typeof value === "string" && value.trim() !== "") {
+    return [value];
+  }
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const items = value.filter(
+    (item): item is string => typeof item === "string" && item.trim() !== "",
+  );
+  return items.length > 0 ? items : undefined;
+}
+
+function parseReverseGeographicArea(payload: unknown): GeographicArea | null {
+  if (!isRecord(payload) || !Array.isArray(payload.features)) {
+    throw new MapboxAdapterError("mapbox_error", "Mapbox request failed");
+  }
+
+  const collected: Record<keyof GeographicArea, string[]> = {
+    municipality: [],
+    regionName: [],
+    regionCode: [],
+    regionCodeFull: [],
+    countryName: [],
+    countryCode: [],
+  };
+  const placeNames: string[] = [];
+  const localityNames: string[] = [];
+
+  for (const feature of payload.features) {
+    collectReverseFeature(feature, collected, placeNames, localityNames);
+  }
+
+  if (placeNames.length > 0) {
+    collected.municipality.push(...placeNames);
+  } else {
+    collected.municipality.push(...localityNames);
+  }
+
+  const area: GeographicArea = {};
+  assignConsensus(area, "municipality", collected.municipality);
+  assignConsensus(area, "regionName", collected.regionName);
+  assignConsensus(area, "regionCode", collected.regionCode);
+  assignConsensus(area, "regionCodeFull", collected.regionCodeFull);
+  assignConsensus(area, "countryName", collected.countryName);
+  assignConsensus(area, "countryCode", collected.countryCode);
+
+  if (
+    !area.municipality &&
+    !area.regionName &&
+    !area.regionCode &&
+    !area.regionCodeFull &&
+    !area.countryName &&
+    !area.countryCode
+  ) {
+    return null;
+  }
+  return area;
+}
+
+function collectReverseFeature(
+  feature: unknown,
+  collected: Record<keyof GeographicArea, string[]>,
+  placeNames: string[],
+  localityNames: string[],
+): void {
+  if (!isRecord(feature) || !isRecord(feature.properties)) {
+    return;
+  }
+  const properties = feature.properties;
+  const featureType = firstString(properties.feature_type);
+  const featureName = firstString(properties.name);
+  if (featureType === "place" && featureName) {
+    placeNames.push(featureName);
+  }
+  if (featureType === "locality" && featureName) {
+    localityNames.push(featureName);
+  }
+  if (featureType === "region") {
+    if (featureName) {
+      collected.regionName.push(featureName);
+    }
+    pushIfPresent(collected.regionCode, firstString(properties.region_code));
+    pushIfPresent(
+      collected.regionCodeFull,
+      firstString(properties.region_code_full),
+    );
+  }
+  if (featureType === "country") {
+    if (featureName) {
+      collected.countryName.push(featureName);
+    }
+    pushIfPresent(collected.countryCode, firstString(properties.country_code));
+  }
+
+  if (!isRecord(properties.context)) {
+    return;
+  }
+  const context = properties.context;
+  pushIfPresent(placeNames, contextField(context.place, "name"));
+  pushIfPresent(localityNames, contextField(context.locality, "name"));
+  pushIfPresent(collected.regionName, contextField(context.region, "name"));
+  pushIfPresent(
+    collected.regionCode,
+    contextField(context.region, "region_code"),
+  );
+  pushIfPresent(
+    collected.regionCodeFull,
+    contextField(context.region, "region_code_full"),
+  );
+  pushIfPresent(collected.countryName, contextField(context.country, "name"));
+  pushIfPresent(
+    collected.countryCode,
+    contextField(context.country, "country_code"),
+  );
+}
+
+function assignConsensus(
+  area: GeographicArea,
+  key: keyof GeographicArea,
+  values: string[],
+): void {
+  const distinct = distinctNormalized(values);
+  if (distinct.length === 1) {
+    area[key] = distinct[0];
+  }
+}
+
+function distinctNormalized(values: string[]): string[] {
+  const seen = new Set<string>();
+  const distinct: string[] = [];
+  for (const value of values) {
+    const normalized = normalizePlaceText(value);
+    if (normalized === "" || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    distinct.push(value);
+  }
+  return distinct;
+}
+
+function pushIfPresent(target: string[], value: string | undefined): void {
+  if (value) {
+    target.push(value);
+  }
 }
 
 function contextField(value: unknown, key: string): string | undefined {

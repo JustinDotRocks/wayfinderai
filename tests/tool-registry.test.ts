@@ -100,6 +100,7 @@ function createMockAdapter(
   return {
     geocodePlace: vi.fn(async () => [signalHill]),
     searchNearbyPlaces: vi.fn(async () => [grocery]),
+    reverseGeocode: vi.fn(async () => null),
     computeRoute: vi.fn(async () => route),
     ...overrides,
   };
@@ -588,5 +589,65 @@ describe("tool registry", () => {
       { placeCache },
     );
     expect(adapter.geocodePlace).not.toHaveBeenCalled();
+  });
+
+  it("skips a nearby hit in another municipality even when Mapbox ranked it first", async () => {
+    const localGrocery: Place = {
+      name: "Harbor Grocery",
+      longitude: 10.21,
+      latitude: 20.21,
+      placeName: "Harbor City",
+      regionName: "Coast Region",
+      countryName: "Exampleland",
+    };
+    const distantGrocery: Place = {
+      name: "Hill Grocery",
+      longitude: 40.21,
+      latitude: 50.21,
+      placeName: "Hill City",
+      regionName: "Coast Region",
+      countryName: "Exampleland",
+    };
+    const adapter = createMockAdapter({
+      geocodePlace: vi.fn(async () => [
+        {
+          name: "Harbor Hotel",
+          longitude: 10.2,
+          latitude: 20.2,
+          placeName: "Harbor City",
+          regionName: "Coast Region",
+          countryName: "Exampleland",
+        },
+      ]),
+      searchNearbyPlaces: vi.fn(async () => [distantGrocery, localGrocery]),
+      reverseGeocode: vi.fn(async () => ({
+        municipality: "Harbor City",
+        regionName: "Coast Region",
+        countryName: "Exampleland",
+      })),
+    });
+    const registry = createToolRegistry(adapter);
+    const reverse = {
+      remaining: () => 8,
+      lookup: async () => ({
+        status: "ok" as const,
+        area: {
+          municipality: "Harbor City",
+          regionName: "Coast Region",
+          countryName: "Exampleland",
+        },
+      }),
+    };
+
+    await expect(
+      registry.run(
+        "searchNearbyPlaces",
+        { queryText: "grocery", nearQueryText: "Harbor Hotel" },
+        {
+          reverse,
+          activeArea: { municipality: "Harbor City" },
+        },
+      ),
+    ).resolves.toEqual([localGrocery]);
   });
 });

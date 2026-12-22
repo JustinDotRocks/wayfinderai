@@ -1,5 +1,14 @@
 export type Coordinates = { longitude: number; latitude: number };
 
+export type GeographicArea = {
+  municipality?: string;
+  regionName?: string;
+  regionCode?: string;
+  regionCodeFull?: string;
+  countryName?: string;
+  countryCode?: string;
+};
+
 export type Place = {
   name: string;
   longitude: number;
@@ -16,6 +25,12 @@ export type Place = {
   neighborhoodName?: string;
   districtName?: string;
   featureType?: string;
+  poiCategory?: string[];
+  poiCategoryIds?: string[];
+};
+
+export type GeocodePlaceOptions = {
+  types?: string;
 };
 
 export type Route = {
@@ -61,11 +76,16 @@ export class PlaceClarificationError extends Error {
 }
 
 export interface MapboxAdapter {
-  geocodePlace(query: string, proximity?: Coordinates): Promise<Place[]>;
+  geocodePlace(
+    query: string,
+    proximity?: Coordinates,
+    options?: GeocodePlaceOptions,
+  ): Promise<Place[]>;
   searchNearbyPlaces(input: {
     query: string;
     longitude: number;
     latitude: number;
   }): Promise<Place[]>;
+  reverseGeocode(coordinates: Coordinates): Promise<GeographicArea | null>;
   computeRoute(points: Coordinates[]): Promise<Route>;
 }

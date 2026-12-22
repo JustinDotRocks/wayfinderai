@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 
 const LOCATION_KEY =
-  /^(lat|lng|lon|latitude|longitude|coordinates?|geometry|gps|currentLocation|fullAddress)$/i;
+  /^(lat|lng|lon|latitude|longitude|coordinates?|geometry|gps|currentLocation|fullAddress|planningArea|municipality|region|country|regionName|regionCode|regionCodeFull|countryName|countryCode|placeName|localityName|neighborhoodName|districtName|near|proximity|reverseGeocode)$/i;
 
 export const LIVE_PLAN_MODEL_PARAMETERS = {
   format: { type: "json_object" },

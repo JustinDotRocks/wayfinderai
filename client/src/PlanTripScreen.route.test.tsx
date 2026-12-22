@@ -284,6 +284,22 @@ describe('Plan a trip route', () => {
     mapState.addSourceCalls = 0
     mapState.styleLoaded = true
     fetchMock.mockReset()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        return jsonResponse(200, {
+          status: 'resolved',
+          planningArea: {
+            municipality: 'Harbor City',
+            region: 'Coast Region',
+            country: 'Exampleland',
+          },
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
     globalThis.fetch = fetchMock as unknown as typeof fetch
   })
 
@@ -312,9 +328,22 @@ describe('Plan a trip route', () => {
 
   it('draws the mocked plan route and stop markers', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        return jsonResponse(200, {
+          status: 'resolved',
+          planningArea: {
+            municipality: 'Harbor City',
+            region: 'Coast Region',
+            country: 'Exampleland',
+          },
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with one stop')
@@ -340,9 +369,22 @@ describe('Plan a trip route', () => {
 
   it('shows distance and ETA from the mocked plan response', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        return jsonResponse(200, {
+          status: 'resolved',
+          planningArea: {
+            municipality: 'Harbor City',
+            region: 'Coast Region',
+            country: 'Exampleland',
+          },
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with one stop')
@@ -361,9 +403,22 @@ describe('Plan a trip route', () => {
 
   it('keeps the current location marker when a route is drawn', async () => {
     mockGeolocationSuccess()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        return jsonResponse(200, {
+          status: 'resolved',
+          planningArea: {
+            municipality: 'Harbor City',
+            region: 'Coast Region',
+            country: 'Exampleland',
+          },
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
 
     await renderAndWaitForLocation('on')
     typeTripRequest('Lunch near the water')
@@ -388,9 +443,12 @@ describe('Plan a trip route', () => {
 
   it('draws no route for a clarification response', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, clarificationBody))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      return jsonResponse(200, clarificationBody)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('Something fun today')
@@ -405,9 +463,12 @@ describe('Plan a trip route', () => {
 
   it('draws no route when the planned body is missing geometry', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, incompleteDraft))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      return jsonResponse(200, incompleteDraft)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with one stop')
@@ -425,11 +486,14 @@ describe('Plan a trip route', () => {
 
   it('updates the existing route source on a second planned response', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, secondDraft))
+    let planCount = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      planCount += 1
+      return jsonResponse(200, planCount === 1 ? plannedDraft : secondDraft)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with one stop')
@@ -465,16 +529,19 @@ describe('Plan a trip route', () => {
   it('replaces the route after style loading becomes false', async () => {
     mockGeolocationDenied()
     let resolveSecondPlan: ((value: unknown) => void) | undefined
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveSecondPlan = resolve
-          }),
-      )
+    let planCount = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      planCount += 1
+      if (planCount === 1) {
+        return jsonResponse(200, plannedDraft)
+      }
+      return await new Promise((resolve) => {
+        resolveSecondPlan = resolve
+      })
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with one stop')
@@ -514,11 +581,17 @@ describe('Plan a trip route', () => {
 
   it('clears the route when a later response is not a usable plan', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, clarificationBody))
+    let planCount = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      planCount += 1
+      return jsonResponse(
+        200,
+        planCount === 1 ? plannedDraft : clarificationBody,
+      )
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with one stop')

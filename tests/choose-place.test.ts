@@ -331,6 +331,19 @@ describe("choosePlace", () => {
     clarificationOf(choosePlace("museum on Water Street", [museumWaterStreet]));
   });
 
+  it("keeps missing comparable metadata eligible for later reverse verification", async () => {
+    const { qualifierStatus } = await import(
+      "../server/src/maps/choosePlace.ts"
+    );
+    const namelessRegion: Place = {
+      name: "Signal Hill",
+      longitude: -118.167,
+      latitude: 33.804,
+      regionName: "California",
+    };
+    expect(qualifierStatus(namelessRegion, "ca")).toBe("missing");
+  });
+
   it("drops a candidate with missing context when a required qualifier is present", () => {
     const namelessRegion: Place = {
       name: "Signal Hill",

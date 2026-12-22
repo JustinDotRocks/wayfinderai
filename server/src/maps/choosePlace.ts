@@ -19,7 +19,8 @@ const STREET_SUFFIXES: Record<string, string> = {
   highway: "highway",
 };
 
-type NameMatch = "exact" | "partial" | "none";
+export type NameMatch = "exact" | "partial" | "none";
+export type QualifierStatus = "match" | "conflict" | "missing";
 
 export function choosePlace(queryText: string, places: Place[]): PlaceChoice {
   const exactMatches: Place[] = [];
@@ -37,7 +38,7 @@ export function choosePlace(queryText: string, places: Place[]): PlaceChoice {
     }
   }
 
-  const distinctExact = collapseDuplicates(exactMatches);
+  const distinctExact = collapseDuplicatePlaces(exactMatches);
   if (distinctExact.length === 1) {
     return { status: "resolved", place: distinctExact[0]! };
   }
@@ -94,6 +95,10 @@ function normalizeStreetAddressText(value: string): string {
     .join(" ");
 }
 
+export function nameMatchKind(queryText: string, place: Place): NameMatch {
+  return nameMatch(queryText, place);
+}
+
 function nameMatch(queryText: string, place: Place): NameMatch {
   const phrase = placePhrase(queryText);
   if (usesStreetIdentity(phrase, place)) {
@@ -116,14 +121,14 @@ function nameMatch(queryText: string, place: Place): NameMatch {
 
 function regionMatches(queryText: string, place: Place): boolean {
   for (const qualifier of requiredQualifiers(queryText)) {
-    if (!qualifierMatches(place, qualifier)) {
+    if (qualifierStatus(place, qualifier) !== "match") {
       return false;
     }
   }
   return true;
 }
 
-function requiredQualifiers(queryText: string): string[] {
+export function requiredQualifiers(queryText: string): string[] {
   if (!queryText.includes(",")) {
     return [];
   }
@@ -141,13 +146,92 @@ function requiredQualifiers(queryText: string): string[] {
   return required;
 }
 
-function qualifierMatches(place: Place, qualifier: string): boolean {
+export function qualifierStatus(
+  place: Place,
+  qualifier: string,
+): QualifierStatus {
   if (TWO_LETTER_QUALIFIER.test(qualifier)) {
-    return (
-      regionCodeMatches(place, qualifier) || countryCodeMatches(place, qualifier)
-    );
+    return twoLetterQualifierStatus(place, qualifier);
   }
-  return contextNameMatches(place, qualifier);
+  if (fullRegionCodeQualifier(qualifier)) {
+    return fullRegionCodeStatus(place, qualifier);
+  }
+  return namedQualifierStatus(place, qualifier);
+}
+
+function twoLetterQualifierStatus(
+  place: Place,
+  qualifier: string,
+): QualifierStatus {
+  const comparable = comparableCodes(place);
+  if (comparable.length === 0) {
+    return "missing";
+  }
+  if (
+    regionCodeMatches(place, qualifier) ||
+    countryCodeMatches(place, qualifier)
+  ) {
+    return "match";
+  }
+  return "conflict";
+}
+
+function fullRegionCodeStatus(
+  place: Place,
+  qualifier: string,
+): QualifierStatus {
+  if (!place.regionCodeFull && !place.regionCode) {
+    return "missing";
+  }
+  if (
+    equalsNormalized(place.regionCodeFull, qualifier) ||
+    equalsNormalized(place.regionCode, qualifier)
+  ) {
+    return "match";
+  }
+  return "conflict";
+}
+
+function namedQualifierStatus(
+  place: Place,
+  qualifier: string,
+): QualifierStatus {
+  if (contextNameMatches(place, qualifier)) {
+    return "match";
+  }
+  if (comparableNames(place).length === 0) {
+    return "missing";
+  }
+  return "conflict";
+}
+
+function comparableCodes(place: Place): string[] {
+  const codes: string[] = [];
+  if (place.regionCode) {
+    codes.push(place.regionCode);
+  }
+  if (place.regionCodeFull) {
+    codes.push(place.regionCodeFull);
+  }
+  if (place.countryCode) {
+    codes.push(place.countryCode);
+  }
+  return codes;
+}
+
+function comparableNames(place: Place): string[] {
+  return [
+    place.regionName,
+    place.countryName,
+    place.placeName,
+    place.localityName,
+    place.neighborhoodName,
+    place.districtName,
+  ].filter((value): value is string => Boolean(value));
+}
+
+function fullRegionCodeQualifier(qualifier: string): boolean {
+  return /^[a-z]{2}(?:-| )[a-z0-9]+$/.test(qualifier);
 }
 
 function regionCodeMatches(place: Place, qualifier: string): boolean {
@@ -177,10 +261,7 @@ function contextNameMatches(place: Place, qualifier: string): boolean {
   }
   return [
     place.regionName,
-    place.regionCode,
-    place.regionCodeFull,
     place.countryName,
-    place.countryCode,
     place.neighborhoodName,
     place.districtName,
   ].some((value) => equalsNormalized(value, qualifier));
@@ -190,7 +271,7 @@ function equalsNormalized(value: string | undefined, qualifier: string): boolean
   return value !== undefined && normalizePlaceText(value) === qualifier;
 }
 
-function collapseDuplicates(places: Place[]): Place[] {
+export function collapseDuplicatePlaces(places: Place[]): Place[] {
   const distinct: Place[] = [];
   for (const place of places) {
     if (distinct.some((kept) => sameResult(kept, place))) {
@@ -267,7 +348,7 @@ function distinctClarification(question: string, places: Place[]): PlaceChoice {
   return clarification(question, labels);
 }
 
-function uniquePlaceLabels(places: Place[]): string[] | undefined {
+export function uniquePlaceLabels(places: Place[]): string[] | undefined {
   const base = places.map((place) => displayLabel(place));
   if (allUnique(base)) {
     return base;
@@ -307,7 +388,7 @@ function uniqueNonEmpty(values: string[]): string[] {
   return unique;
 }
 
-function placePhrase(queryText: string): string {
+export function placePhrase(queryText: string): string {
   return queryText.includes(",")
     ? (queryText.split(",")[0] ?? queryText)
     : queryText;

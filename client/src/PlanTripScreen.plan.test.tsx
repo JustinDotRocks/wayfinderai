@@ -186,6 +186,22 @@ describe('Plan a trip request', () => {
     mapState.centers = []
     mapState.markers = []
     fetchMock.mockReset()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        return jsonResponse(200, {
+          status: 'resolved',
+          planningArea: {
+            municipality: 'Harbor City',
+            region: 'Coast Region',
+            country: 'Exampleland',
+          },
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
     globalThis.fetch = fetchMock as unknown as typeof fetch
   })
 
@@ -222,9 +238,6 @@ describe('Plan a trip request', () => {
 
   it('starts a session and sends the starting address when location is off', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
 
     await renderAndWaitForLocation('off')
     typeTripRequest('  Coffee then a park  ')
@@ -234,7 +247,9 @@ describe('Plan a trip request', () => {
     clickPlan()
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(
+        fetchMock.mock.calls.some((call) => call[0] === '/api/trips/plan'),
+      ).toBe(true)
     })
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/session')
@@ -244,8 +259,10 @@ describe('Plan a trip request', () => {
         credentials: 'include',
       }),
     )
-    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/trips/plan')
-    expect(fetchMock.mock.calls[1]?.[1]).toEqual(
+    const planCall = fetchMock.mock.calls.find(
+      (call) => call[0] === '/api/trips/plan',
+    )
+    expect(planCall?.[1]).toEqual(
       expect.objectContaining({
         method: 'POST',
         credentials: 'include',
@@ -263,16 +280,15 @@ describe('Plan a trip request', () => {
 
   it('sends the granted GPS fix when location is on', async () => {
     mockGeolocationSuccess()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
 
     await renderAndWaitForLocation('on')
     typeTripRequest('Lunch near the water')
     clickPlan()
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(
+        fetchMock.mock.calls.some((call) => call[0] === '/api/trips/plan'),
+      ).toBe(true)
     })
 
     const body = planCallBody()
@@ -292,9 +308,12 @@ describe('Plan a trip request', () => {
 
   it('shows clarification question and options as text', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, clarificationBody))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      return jsonResponse(200, clarificationBody)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('Something fun today')
@@ -323,9 +342,6 @@ describe('Plan a trip request', () => {
 
   it('shows draft stops in origin, waypoint, destination order', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with two stops')
@@ -349,9 +365,12 @@ describe('Plan a trip request', () => {
 
   it('shows origin and destination when the draft has no waypoints', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, emptyStopsDraft))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      return jsonResponse(200, emptyStopsDraft)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('Go to the park')
@@ -367,9 +386,12 @@ describe('Plan a trip request', () => {
 
   it('shows a session error and does not call plan', async () => {
     mockGeolocationDenied()
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse(401, { error: 'Session required' }),
-    )
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(401, { error: 'Session required' })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('Coffee then a park')
@@ -379,8 +401,9 @@ describe('Plan a trip request', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Session required')
     })
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/session')
+    expect(
+      fetchMock.mock.calls.every((call) => call[0] === '/api/session'),
+    ).toBe(true)
     expect(
       screen.queryByRole('list', { name: 'Draft stops' }),
     ).not.toBeInTheDocument()
@@ -392,11 +415,12 @@ describe('Plan a trip request', () => {
 
   it('shows a plan error and no draft or clarification', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(
-        jsonResponse(400, { error: 'Invalid plan request' }),
-      )
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      return jsonResponse(400, { error: 'Invalid plan request' })
+    })
 
     await renderAndWaitForLocation('off')
     typeTripRequest('Coffee then a park')
@@ -417,16 +441,13 @@ describe('Plan a trip request', () => {
 
   it('clears a previous draft when the trip request is empty', async () => {
     mockGeolocationDenied()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(jsonResponse(200, plannedDraft))
 
     await renderAndWaitForLocation('off')
     typeTripRequest('A walk with two stops')
     clickPlan()
 
     await screen.findByRole('list', { name: 'Draft stops' })
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const callsAfterDraft = fetchMock.mock.calls.length
 
     typeTripRequest('   ')
     clickPlan()
@@ -439,12 +460,12 @@ describe('Plan a trip request', () => {
     expect(
       screen.queryByRole('list', { name: 'Draft stops' }),
     ).not.toBeInTheDocument()
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls.length).toBe(callsAfterDraft)
   })
 
   it('shows Plan request failed when a session or plan body is not JSON', async () => {
     mockGeolocationDenied()
-    fetchMock.mockResolvedValueOnce(nonJsonResponse(502))
+    fetchMock.mockImplementation(async () => nonJsonResponse(502))
 
     await renderAndWaitForLocation('off')
     typeTripRequest('Coffee then a park')
@@ -453,16 +474,21 @@ describe('Plan a trip request', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('Plan request failed')
     })
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(
+      fetchMock.mock.calls.every((call) => call[0] === '/api/session'),
+    ).toBe(true)
     expect(
       screen.queryByRole('list', { name: 'Draft stops' }),
     ).not.toBeInTheDocument()
     expect(screen.queryByText('Harbor Cafe')).not.toBeInTheDocument()
 
     fetchMock.mockReset()
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { status: 'ok' }))
-      .mockResolvedValueOnce(nonJsonResponse(502))
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      return nonJsonResponse(502)
+    })
     clickPlan()
 
     await waitFor(() => {
@@ -476,4 +502,103 @@ describe('Plan a trip request', () => {
     ).not.toBeInTheDocument()
     expect(screen.queryByText('Harbor Cafe')).not.toBeInTheDocument()
   })
+
+  it('creates a session on load before requesting the GPS planning area', async () => {
+    mockGeolocationSuccess()
+    render(<PlanTripScreen />)
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((call) => call[0] === '/api/geo/planning-area'),
+      ).toBe(true)
+    })
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/session')
+    expect(screen.getByLabelText('City or town')).toHaveValue('Harbor City')
+    expect(screen.getByLabelText('Province or region')).toHaveValue(
+      'Coast Region',
+    )
+  })
+
+  it('does not submit GPS-derived labels as a manual planning area', async () => {
+    mockGeolocationSuccess()
+    await renderAndWaitForLocation('on')
+    await waitFor(() => {
+      expect(screen.getByLabelText('City or town')).toHaveValue('Harbor City')
+    })
+    typeTripRequest('Lunch near the water')
+    clickPlan()
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((call) => call[0] === '/api/trips/plan'),
+      ).toBe(true)
+    })
+    expect(planCallBody()).not.toHaveProperty('planningArea')
+  })
+
+  it('sends a city-only manual planning area and ignores a later GPS fill', async () => {
+    mockGeolocationSuccess()
+    render(<PlanTripScreen />)
+    fireEvent.change(screen.getByLabelText('City or town'), {
+      target: { value: 'Lakeside' },
+    })
+    await renderWaitForLocationOn()
+    typeTripRequest('A market visit')
+    clickPlan()
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((call) => call[0] === '/api/trips/plan'),
+      ).toBe(true)
+    })
+    expect(planCallBody().planningArea).toEqual({ municipality: 'Lakeside' })
+    expect(screen.getByLabelText('City or town')).toHaveValue('Lakeside')
+  })
+
+  it('keeps Plan available when automatic planning-area display fails', async () => {
+    mockGeolocationSuccess()
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        return jsonResponse(502, { error: 'Planning area request failed' })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
+
+    await renderAndWaitForLocation('on')
+    expect(
+      await screen.findByText('Planning area could not be detected'),
+    ).toBeInTheDocument()
+    typeTripRequest('Lunch near the water')
+    expect(screen.getByRole('button', { name: 'Plan' })).toBeEnabled()
+  })
+
+  it('restores automatic GPS labels after the manual planning area is cleared', async () => {
+    mockGeolocationSuccess()
+    await renderAndWaitForLocation('on')
+    await waitFor(() => {
+      expect(screen.getByLabelText('City or town')).toHaveValue('Harbor City')
+    })
+    fireEvent.change(screen.getByLabelText('City or town'), {
+      target: { value: 'Lakeside' },
+    })
+    fireEvent.change(screen.getByLabelText('City or town'), {
+      target: { value: '' },
+    })
+    fireEvent.change(screen.getByLabelText('Province or region'), {
+      target: { value: '' },
+    })
+    await waitFor(() => {
+      expect(screen.getByLabelText('City or town')).toHaveValue('Harbor City')
+    })
+  })
 })
+
+async function renderWaitForLocationOn() {
+  await waitFor(() => {
+    expect(screen.getByText('Location is on')).toBeInTheDocument()
+  })
+}

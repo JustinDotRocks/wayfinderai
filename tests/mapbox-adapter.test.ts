@@ -388,6 +388,79 @@ describe("Mapbox adapter", () => {
     );
   });
 
+  it("maps reverse geocoding from nested context and administrative features", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            properties: {
+              feature_type: "address",
+              name: "12 Dock Street",
+              context: {
+                place: { name: "Harbor City" },
+                region: {
+                  name: "Coast Region",
+                  region_code: "CR",
+                  region_code_full: "EX-CR",
+                },
+                country: { name: "Exampleland", country_code: "EX" },
+              },
+            },
+          },
+          {
+            type: "Feature",
+            properties: {
+              feature_type: "place",
+              name: "Harbor City",
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(
+      adapter.reverseGeocode({ longitude: 10.25, latitude: 20.5 }),
+    ).resolves.toEqual({
+      municipality: "Harbor City",
+      regionName: "Coast Region",
+      regionCode: "CR",
+      regionCodeFull: "EX-CR",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    });
+    const requested = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(requested.pathname).toBe("/search/geocode/v6/reverse");
+    expect(requested.searchParams.get("longitude")).toBe("10.25");
+    expect(requested.searchParams.get("latitude")).toBe("20.5");
+    expect(requested.searchParams.get("language")).toBe("en");
+  });
+
+  it("returns null when reverse geocoding has no administrative area", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+    await expect(
+      adapter.reverseGeocode({ longitude: 10.25, latitude: 20.5 }),
+    ).resolves.toBeNull();
+  });
+
+  it("sends planning-area types only when requested", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({ type: "FeatureCollection", features: [] }),
+    );
+    const adapter = createAdapter(fetchFn);
+    await adapter.geocodePlace("Harbor City", undefined, {
+      types: "place,locality",
+    });
+    const requested = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(requested.searchParams.get("types")).toBe("place,locality");
+    expect(requested.searchParams.get("proximity")).toBeNull();
+  });
+
   it("never calls the live Mapbox network", async () => {
     const globalFetch = vi.spyOn(globalThis, "fetch");
     const fetchFn = vi.fn<typeof fetch>(async () =>

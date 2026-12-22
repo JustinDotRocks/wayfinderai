@@ -379,6 +379,14 @@ function createMockMapbox(): MapboxAdapter {
       return [];
     }),
     searchNearbyPlaces: vi.fn(async () => [grocery]),
+    reverseGeocode: vi.fn(async () => ({
+      municipality: "St. John's",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      regionCodeFull: "CA-NL",
+      countryName: "Canada",
+      countryCode: "CA",
+    })),
     computeRoute: vi.fn(async () => route),
   };
 }
@@ -908,9 +916,9 @@ describe("POST /api/trips/plan", () => {
     expect(vi.mocked(mapboxAdapter.geocodePlace).mock.calls.length).toBeGreaterThan(
       0,
     );
-    for (const call of vi.mocked(mapboxAdapter.geocodePlace).mock.calls) {
-      expect(call[1]).toEqual(gpsProximity);
-    }
+    expect(vi.mocked(mapboxAdapter.geocodePlace).mock.calls[0]?.[1]).toEqual(
+      gpsProximity,
+    );
     expect(geocodeFirstArgs(mapboxAdapter)[0]).not.toBe("harbourview hotel");
   });
 
@@ -1232,10 +1240,7 @@ describe("POST /api/trips/plan", () => {
       .mock.calls.find((call) =>
         String(call[0]).trim().toLowerCase().includes("signal hill"),
       );
-    expect(laterSignalHill?.[1]).toEqual({
-      longitude: downtownNamedCityNl.longitude,
-      latitude: downtownNamedCityNl.latitude,
-    });
+    expect(laterSignalHill?.[1]).toBeUndefined();
     for (const call of vi.mocked(mapboxAdapter.geocodePlace).mock.calls) {
       expect(call).toHaveLength(call[1] === undefined ? 1 : 2);
     }
@@ -2726,5 +2731,198 @@ describe("POST /api/trips/plan", () => {
     expect(response.status).toBe(400);
     expect(body).toEqual({ error: "Invalid plan request" });
     expect(modelAdapter.complete).not.toHaveBeenCalled();
+  });
+
+  it("rejects a province-only planning area", async () => {
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from downtown to Signal Hill",
+        locationOn: false,
+        planningArea: { region: "Coast Region" },
+      }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("resolves a city-only planning area without sending GPS proximity", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(
+      async (query, _proximity, options) => {
+        if (options?.types === "place,locality") {
+          return [
+            {
+              name: "Lakeside",
+              longitude: 30.1,
+              latitude: 40.2,
+              featureType: "place",
+              placeName: "Lakeside",
+              regionName: "Hill Region",
+              countryName: "Exampleland",
+            },
+          ];
+        }
+        if (query.trim().toLowerCase() === "downtown") {
+          return [
+            {
+              name: "Downtown",
+              longitude: 30.11,
+              latitude: 40.21,
+              featureType: "neighborhood",
+              placeName: "Lakeside",
+              regionName: "Hill Region",
+              countryName: "Exampleland",
+            },
+          ];
+        }
+        if (query.trim().toLowerCase() === "signal hill") {
+          return [
+            {
+              name: "Signal Hill",
+              longitude: 30.12,
+              latitude: 40.22,
+              featureType: "poi",
+              placeName: "Lakeside",
+              regionName: "Hill Region",
+              countryName: "Exampleland",
+            },
+          ];
+        }
+        if (query.trim().toLowerCase() === "harbourview hotel") {
+          return [
+            {
+              name: "Harbourview Hotel",
+              longitude: 30.13,
+              latitude: 40.23,
+              placeName: "Lakeside",
+            },
+          ];
+        }
+        return [];
+      },
+    );
+    vi.mocked(mapboxAdapter.searchNearbyPlaces).mockResolvedValue([
+      {
+        name: "Grocery",
+        longitude: 30.14,
+        latitude: 40.24,
+        placeName: "Lakeside",
+        regionName: "Hill Region",
+        countryName: "Exampleland",
+      },
+    ]);
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from downtown to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+        planningArea: { municipality: "Lakeside" },
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+    const planningCall = vi
+      .mocked(mapboxAdapter.geocodePlace)
+      .mock.calls.find((call) => call[2]?.types === "place,locality");
+    expect(planningCall?.[0]).toBe("Lakeside");
+    expect(planningCall?.[1]).toBeUndefined();
+  });
+
+  it("does not fail an explicit remote qualified trip when GPS reverse fails", async () => {
+    const remotePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "Union Station, Toronto, Ontario", category: null },
+      destination: {
+        queryText: "Niagara Falls, Ontario",
+        category: null,
+      },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Union Station, Toronto, Ontario" },
+        },
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Niagara Falls, Ontario" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "Union Station, Toronto, Ontario",
+              "Niagara Falls, Ontario",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(remotePlan),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockClear();
+    vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
+      new Error("reverse failed"),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key.startsWith("union station")) {
+        return [
+          {
+            name: "Union Station",
+            longitude: -79.38,
+            latitude: 43.65,
+            featureType: "poi",
+            placeName: "Toronto",
+            regionName: "Ontario",
+            countryName: "Canada",
+          },
+        ];
+      }
+      return [
+        {
+          name: "Niagara Falls",
+          longitude: -79.08,
+          latitude: 43.08,
+          featureType: "place",
+          placeName: "Niagara Falls",
+          regionName: "Ontario",
+          countryName: "Canada",
+        },
+      ];
+    });
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from Union Station, Toronto, Ontario to Niagara Falls, Ontario",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+    expect(mapboxAdapter.reverseGeocode).not.toHaveBeenCalled();
   });
 });

@@ -160,5 +160,6 @@ describe('Plan a trip location', () => {
     expect(screen.getByLabelText('Starting address')).toBeVisible()
     expect(mapState.centers.at(-1)).toEqual(DEFAULT_CENTER)
     expect(mapState.markers).toHaveLength(0)
+    expect(screen.getByLabelText('City or town')).toHaveValue('')
   })
 })

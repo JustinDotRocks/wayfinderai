@@ -191,6 +191,14 @@ function createMockMapbox(): MapboxAdapter {
       return [];
     }),
     searchNearbyPlaces: vi.fn(async () => [grocery]),
+    reverseGeocode: vi.fn(async () => ({
+      municipality: "St. John's",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      regionCodeFull: "CA-NL",
+      countryName: "Canada",
+      countryCode: "CA",
+    })),
     computeRoute: vi.fn(async () => route),
   };
 }
@@ -515,7 +523,7 @@ describe("save draft trip from a plan", () => {
   it("does not save a trip when named-place lookup asks for clarification", async () => {
     const livePlan = parseTripPlan({
       objective: "fastest",
-      origin: { queryText: "current location", category: null },
+      origin: { queryText: "Signal Hill", category: "landmark" },
       destination: { queryText: "Signal Hill", category: "landmark" },
       stops: [],
       constraints: [],
@@ -524,7 +532,7 @@ describe("save draft trip from a plan", () => {
         { name: "geocodePlace", arguments: { queryText: "Signal Hill" } },
         {
           name: "computeRoute",
-          arguments: { queryTexts: ["current location", "Signal Hill"] },
+          arguments: { queryTexts: ["Signal Hill", "Signal Hill"] },
         },
       ],
     });
@@ -550,9 +558,8 @@ describe("save draft trip from a plan", () => {
     const sessionId = await createSession();
 
     const response = await postPlan(sessionId, {
-      tripRequest: "Drive from current location to Signal Hill",
-      locationOn: true,
-      currentLocation: gpsFix,
+      tripRequest: "Drive from Signal Hill to Signal Hill",
+      locationOn: false,
     });
 
     expect(response.status).toBe(200);
