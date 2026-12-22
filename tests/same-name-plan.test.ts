@@ -347,6 +347,9 @@ describe("POST /api/trips/plan same-name places", () => {
     expect((result.body.destination as { name: string }).name).toBe(
       "12 Cedar Street",
     );
+    expect((result.body.destination as { longitude: number }).longitude).toBe(
+      10.2,
+    );
   });
 
   it("uses a GPS-filled city to resolve a same-name street address", async () => {
@@ -368,6 +371,9 @@ describe("POST /api/trips/plan same-name places", () => {
     });
     expect(result.status).toBe(200);
     expect(result.body.status).toBe("planned");
+    expect((result.body.destination as { longitude: number }).longitude).toBe(
+      10.2,
+    );
   });
 
   it("plans one exact Signal Hill hit in St. John's from Mount Pearl", async () => {
