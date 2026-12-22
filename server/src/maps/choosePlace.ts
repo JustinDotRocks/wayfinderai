@@ -261,12 +261,78 @@ function equalsNormalized(value: string | undefined, qualifier: string): boolean
 export function collapseDuplicatePlaces(places: Place[]): Place[] {
   const distinct: Place[] = [];
   for (const place of places) {
+    if (distinct.some((kept) => sameFeatureId(kept, place))) {
+      continue;
+    }
+
+    const groupKey = completeIdentityKey(place);
+    if (groupKey) {
+      if (shouldKeepIdentityGroupHit(places, distinct, place, groupKey)) {
+        distinct.push(place);
+      }
+      continue;
+    }
+
     if (distinct.some((kept) => sameResult(kept, place))) {
       continue;
     }
     distinct.push(place);
   }
   return distinct;
+}
+
+function shouldKeepIdentityGroupHit(
+  places: Place[],
+  distinct: Place[],
+  place: Place,
+  groupKey: string,
+): boolean {
+  const groupAddresses = distinctStreetAddressesInGroup(places, groupKey);
+  if (groupAddresses.size <= 1) {
+    return !distinct.some((kept) => completeIdentityKey(kept) === groupKey);
+  }
+
+  const street = streetAddress(place);
+  if (!street) {
+    return false;
+  }
+  return !distinct.some(
+    (kept) =>
+      completeIdentityKey(kept) === groupKey && streetAddress(kept) === street,
+  );
+}
+
+function distinctStreetAddressesInGroup(
+  places: Place[],
+  groupKey: string,
+): Set<string> {
+  const addresses = new Set<string>();
+  for (const place of places) {
+    if (completeIdentityKey(place) !== groupKey) {
+      continue;
+    }
+    const street = streetAddress(place);
+    if (street) {
+      addresses.add(street);
+    }
+  }
+  return addresses;
+}
+
+function completeIdentityKey(place: Place): string | undefined {
+  const municipality = municipalityOf(place);
+  const region = normalizedField(place.regionName);
+  const country = normalizedField(place.countryCode);
+  if (!municipality || !region || !country) {
+    return undefined;
+  }
+  return [identityName(place), municipality, region, country].join("\0");
+}
+
+function sameFeatureId(left: Place, right: Place): boolean {
+  const leftId = featureId(left);
+  const rightId = featureId(right);
+  return Boolean(leftId && rightId && leftId === rightId);
 }
 
 function sameResult(left: Place, right: Place): boolean {
@@ -303,13 +369,10 @@ function sameResult(left: Place, right: Place): boolean {
 
   const leftStreet = streetAddress(left);
   const rightStreet = streetAddress(right);
-  if (!leftStreet && !rightStreet) {
-    return true;
+  if (leftStreet && rightStreet && leftStreet !== rightStreet) {
+    return false;
   }
-  if (leftStreet && rightStreet && leftStreet === rightStreet) {
-    return true;
-  }
-  return false;
+  return true;
 }
 
 function sameIncompleteResult(left: Place, right: Place): boolean {
@@ -334,17 +397,25 @@ function normalizedField(value: string | undefined): string | undefined {
 }
 
 function streetAddress(place: Place): string | undefined {
-  if (isStreetOrAddress(place)) {
-    return normalizedStreet(place.name);
+  const candidate = streetAddressCandidate(place);
+  if (!candidate || !looksLikeStreetAddress(candidate)) {
+    return undefined;
+  }
+  return normalizedStreet(candidate);
+}
+
+function streetAddressCandidate(place: Place): string | undefined {
+  if (place.featureType === "address") {
+    return place.name;
   }
   const firstSegment = place.fullAddress?.split(",")[0];
-  if (firstSegment && looksLikeStreetAddress(firstSegment)) {
-    return normalizedStreet(firstSegment);
+  if (place.featureType === undefined) {
+    if (firstSegment && looksLikeStreetAddress(firstSegment)) {
+      return firstSegment;
+    }
+    return place.name;
   }
-  if (place.featureType === undefined && looksLikeStreetAddress(place.name)) {
-    return normalizedStreet(place.name);
-  }
-  return undefined;
+  return firstSegment;
 }
 
 function normalizedStreet(value: string): string | undefined {
