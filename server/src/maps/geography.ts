@@ -527,6 +527,16 @@ export function matchesActiveRegion(
   if (!municipalityName(place)) {
     return false;
   }
+  return matchesActiveRegionCountry(place, activeArea);
+}
+
+export function matchesActiveRegionCountry(
+  place: Place,
+  activeArea: GeographicArea | undefined,
+): boolean {
+  if (!activeArea) {
+    return false;
+  }
   const candidate = areaFromPlace(place);
   if (!hasKnownRegion(candidate) || !hasKnownRegion(activeArea)) {
     return false;
