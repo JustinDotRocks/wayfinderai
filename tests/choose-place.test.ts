@@ -663,6 +663,126 @@ describe("choosePlace", () => {
     expect(JSON.stringify(result)).not.toMatch(/poi\.central-cafe|mapbox/i);
   });
 
+  it("does not treat 12-14 Main Street as 1214 Main Street when featureType is poi", () => {
+    const concatenated: Place = {
+      name: "1214 Main Street",
+      longitude: -52.7,
+      latitude: 47.56,
+      featureType: "poi",
+      ...newfoundlandContext,
+    };
+    clarificationOf(choosePlace("12-14 Main Street", [concatenated]));
+  });
+
+  it("does not treat 12-14 Main Street as 1214 Main Street when featureType is missing", () => {
+    const concatenated: Place = {
+      name: "1214 Main Street",
+      longitude: -52.7,
+      latitude: 47.56,
+      ...newfoundlandContext,
+    };
+    clarificationOf(choosePlace("12-14 Main Street", [concatenated]));
+  });
+
+  it("does not treat 2/123 Main Street as 2123 Main Street when featureType is poi or missing", () => {
+    const poiHit: Place = {
+      name: "2123 Main Street",
+      longitude: -52.7,
+      latitude: 47.56,
+      featureType: "poi",
+      ...newfoundlandContext,
+    };
+    const untypedHit: Place = {
+      name: "2123 Main Street",
+      longitude: -52.71,
+      latitude: 47.561,
+      ...newfoundlandContext,
+    };
+    clarificationOf(choosePlace("2/123 Main Street", [poiHit]));
+    clarificationOf(choosePlace("2/123 Main Street", [untypedHit]));
+  });
+
+  it("still matches abbreviated ranged addresses when featureType is missing", () => {
+    const ranged: Place = {
+      name: "12-14 Main Street",
+      longitude: -52.7,
+      latitude: 47.56,
+      ...newfoundlandContext,
+    };
+    expect(resolvedPlace(choosePlace("12-14 Main St", [ranged]))).toEqual(ranged);
+  });
+
+  it("does not accept New York for Central Cafe, New", () => {
+    const newYorkCafe: Place = {
+      name: "Central Cafe",
+      longitude: -73.99,
+      latitude: 40.71,
+      featureType: "poi",
+      regionName: "New York",
+      regionCode: "NY",
+      regionCodeFull: "US-NY",
+      countryName: "United States",
+      countryCode: "US",
+      placeName: "New York",
+    };
+    clarificationOf(choosePlace("Central Cafe, New", [newYorkCafe]));
+  });
+
+  it("matches a full regionCodeFull such as US-ME and CA-NL", () => {
+    const maineCafe: Place = {
+      name: "Central Cafe",
+      longitude: -70.25,
+      latitude: 43.66,
+      featureType: "poi",
+      regionCodeFull: "US-ME",
+    };
+    const newfoundlandHill: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+      regionCodeFull: "CA-NL",
+    };
+    expect(resolvedPlace(choosePlace("Central Cafe, US-ME", [maineCafe]))).toEqual(
+      maineCafe,
+    );
+    expect(
+      resolvedPlace(choosePlace("Signal Hill, CA-NL", [newfoundlandHill])),
+    ).toEqual(newfoundlandHill);
+  });
+
+  it("uses locality names to distinguish same-name results in the same municipality", () => {
+    const eastLocality: Place = {
+      name: "Central Cafe",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "poi",
+      localityName: "Quidi Vidi",
+      mapboxId: "poi.central-cafe-quidi",
+      ...newfoundlandContext,
+    };
+    const westLocality: Place = {
+      name: "Central Cafe",
+      longitude: -52.71,
+      latitude: 47.567,
+      featureType: "poi",
+      localityName: "Georgestown",
+      mapboxId: "poi.central-cafe-georgetown",
+      ...newfoundlandContext,
+    };
+    const result = clarificationOf(
+      choosePlace("Central Cafe", [eastLocality, westLocality]),
+    );
+    expect(result.options).toHaveLength(2);
+    expect(result.options.some((option) => option.includes("Quidi Vidi"))).toBe(
+      true,
+    );
+    expect(result.options.some((option) => option.includes("Georgestown"))).toBe(
+      true,
+    );
+    expect(JSON.stringify(result)).not.toMatch(/poi\.central-cafe|mapbox/i);
+  });
+
   it("asks for more specific information when same-name results cannot be distinguished", () => {
     const left: Place = {
       name: "Central Cafe",

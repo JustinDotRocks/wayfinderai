@@ -2397,6 +2397,167 @@ describe("POST /api/trips/plan", () => {
     expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
   });
 
+  it("returns clarification when a poi or untyped 1214 Main Street is the only hit for 12-14 Main Street", async () => {
+    const addressPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "12-14 Main Street", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "12-14 Main Street" } },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "12-14 Main Street"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(addressPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "1214 Main Street",
+        longitude: -52.7,
+        latitude: 47.56,
+        featureType: "poi",
+        ...newfoundlandContext,
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to 12-14 Main Street",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when 2/123 Main Street only matches 2123 Main Street", async () => {
+    const addressPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "2/123 Main Street", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "2/123 Main Street" } },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "2/123 Main Street"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(addressPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "2123 Main Street",
+        longitude: -52.7,
+        latitude: 47.56,
+        ...newfoundlandContext,
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to 2/123 Main Street",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when Central Cafe, New only matches a New York business", async () => {
+    const geoPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Central Cafe, New", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Central Cafe, New" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "Central Cafe, New"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(geoPlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Central Cafe",
+        longitude: -73.99,
+        latitude: 40.71,
+        featureType: "poi",
+        regionName: "New York",
+        regionCode: "NY",
+        regionCodeFull: "US-NY",
+        countryName: "United States",
+        countryCode: "US",
+        placeName: "New York",
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Central Cafe, New",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
   it("returns 502 when Mapbox times out", async () => {
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(currentLocationPlan()),

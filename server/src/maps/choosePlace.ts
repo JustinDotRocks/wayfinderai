@@ -61,10 +61,10 @@ export function choosePlace(queryText: string, places: Place[]): PlaceChoice {
 }
 
 export function normalizePlaceText(value: string): string {
-  const stripped = value
-    .toLowerCase()
+  const stripped = preserveNumericSeparators(value)
     .replace(/['’]/g, "")
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/(^|[^\d])-+|-+(?=[^\d]|$)/g, "$1 ")
     .replace(/\s+/g, " ")
     .trim();
   return tokens(stripped)
@@ -73,10 +73,8 @@ export function normalizePlaceText(value: string): string {
 }
 
 function normalizeStreetAddressText(value: string): string {
-  const stripped = value
-    .toLowerCase()
+  const stripped = preserveNumericSeparators(value)
     .replace(/['’]/g, "")
-    .replace(/(\d)\s*[-–—/]\s*(\d)/g, "$1-$2")
     .replace(/[^\p{L}\p{N}\s-]/gu, "")
     .replace(/(^|[^\d])-+|-+(?=[^\d]|$)/g, "$1 ")
     .replace(/\s+/g, " ")
@@ -98,7 +96,7 @@ function normalizeStreetAddressText(value: string): string {
 
 function nameMatch(queryText: string, place: Place): NameMatch {
   const phrase = placePhrase(queryText);
-  if (isStreetOrAddress(place)) {
+  if (usesStreetIdentity(phrase, place)) {
     return normalizeStreetAddressText(place.name) ===
       normalizeStreetAddressText(phrase)
       ? "exact"
@@ -181,7 +179,10 @@ function contextNameMatches(place: Place, qualifier: string): boolean {
     return true;
   }
   return [
+    place.regionCode,
+    place.regionCodeFull,
     place.countryName,
+    place.countryCode,
     place.neighborhoodName,
     place.districtName,
   ].some((value) => equalsNormalized(value, qualifier));
@@ -199,7 +200,14 @@ function regionNameMatches(
     return false;
   }
   const normalized = normalizePlaceText(regionName);
-  return normalized === qualifier || normalized.startsWith(`${qualifier} `);
+  if (normalized === qualifier) {
+    return true;
+  }
+  const parts = normalized
+    .split(" and ")
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  return parts.length > 1 && parts.includes(qualifier);
 }
 
 function collapseDuplicates(places: Place[]): Place[] {
@@ -236,7 +244,7 @@ function featureId(place: Place): string | undefined {
 }
 
 function identityName(place: Place): string {
-  if (isStreetOrAddress(place)) {
+  if (isStreetOrAddress(place) || looksLikeStreetAddress(place.name)) {
     return normalizeStreetAddressText(place.name);
   }
   return normalizePlaceText(place.name);
@@ -245,7 +253,8 @@ function identityName(place: Place): string {
 function displayLabel(place: Place, includeAddress = false): string {
   const parts = [place.name];
   pushDistinct(parts, place.neighborhoodName);
-  pushDistinct(parts, place.placeName ?? place.localityName);
+  pushDistinct(parts, place.localityName);
+  pushDistinct(parts, place.placeName);
   if (place.regionName) {
     pushDistinct(parts, place.regionName);
   } else {
@@ -322,6 +331,22 @@ function placePhrase(queryText: string): string {
   return queryText.includes(",")
     ? (queryText.split(",")[0] ?? queryText)
     : queryText;
+}
+
+function preserveNumericSeparators(value: string): string {
+  return value.toLowerCase().replace(/(\d)\s*[-–—/]\s*(\d)/g, "$1-$2");
+}
+
+function usesStreetIdentity(phrase: string, place: Place): boolean {
+  return (
+    isStreetOrAddress(place) ||
+    looksLikeStreetAddress(phrase) ||
+    looksLikeStreetAddress(place.name)
+  );
+}
+
+function looksLikeStreetAddress(value: string): boolean {
+  return /^\s*\d/.test(value);
 }
 
 function isStreetOrAddress(place: Place): boolean {
