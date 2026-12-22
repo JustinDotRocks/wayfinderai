@@ -13,7 +13,7 @@ Two kinds of runs were used.
 1. Mocked automated checks in `tests/evaluation-day2.test.ts`.
 2. A live `POST /api/trips/plan` run on this machine, because local keys were present.
 
-This record was updated after the branch was merged with the latest `origin/dev`, including WF-57. The live checks were re-run against that updated server.
+This record was updated after the branch was merged with the latest `origin/dev`, including WF-58. The live checks were re-run against the running app, which was serving that `dev` build with live OpenAI and Mapbox calls.
 
 Location was on for every case. The results below name place query text and returned place names only. They do not include keys, tokens, street addresses, or a precise location.
 
@@ -29,13 +29,13 @@ The mocked tests prove the server path for a canned model reply:
 
 Those mocked checks do not prove that the live model extracts the request the same way.
 
-The mocked checks did not need changes after the `origin/dev` update.
+The mocked checks did not need changes after the WF-58 `origin/dev` update.
 
-`npm test` passed after the re-run: 21 server test files and 353 server tests, plus 5 client test files and 34 client tests.
+`npm test` passed after the re-run: 21 server test files and 356 server tests, plus 5 client test files and 34 client tests.
 
 ### Live run
 
-The live run used the updated server, the current planner prompt, and live Mapbox and model adapters.
+The live run used the running app, the current planner prompt, and live Mapbox and model adapters.
 
 Each request was sent to `POST /api/trips/plan` with location on.
 
@@ -86,13 +86,14 @@ Question: `Which place did you mean for "Signal Hill"?`
 
 Options, recorded without street addresses:
 
-- `Signal Hill, The Battery, St. John's, Newfoundland and Labrador`
 - `Signal Hill, St. John's, Newfoundland and Labrador`
 - `signal hill, St. John's, Newfoundland and Labrador`
 
 No planned origin, destination, stops, or route were returned.
 
 The planner asked for clarification instead of returning a planned single-destination trip.
+
+The earlier live run after WF-57 also asked which Signal Hill to use, and it listed three options. This re-run listed two options.
 
 ### Pass or fail
 
@@ -134,18 +135,18 @@ Mocked result: pass for the canned server path.
 
 The live run returned HTTP 200 and status `clarification`.
 
-Question: `Which downtown should I use as your starting point?`
+Question: `Please confirm the place for "downtown" or type a clearer name.`
 
 Options:
 
-- `The downtown near my current location`
-- `I will type the downtown name`
+- `Downtown, Vancouver, British Columbia`
+- `I will type the place name`
 
 No planned origin, destination, stops, or route were returned.
 
-The live planner asked which downtown to use as the starting point. It did not invent a named station or cafe. It also did not return the planned multi-stop trip.
+The live planner asked to confirm `downtown`. It did not invent a named station or cafe. It also did not return the planned multi-stop trip.
 
-The earlier live run on this card asked where to look for the fuel and coffee stops. This re-run asked which downtown to use instead.
+The earlier live run after WF-57 asked which downtown to use as the starting point. This re-run asked to confirm the place for `downtown` and offered a distant downtown option.
 
 ### Pass or fail
 
@@ -197,10 +198,10 @@ The live run returned HTTP 200 and this body:
 {
   "status": "clarification",
   "clarification": {
-    "question": "Which mall should I take you to?",
+    "question": "Which mall should I use?",
     "options": [
       "I will type the mall name",
-      "I will provide the mall address"
+      "A nearby mall"
     ]
   }
 }
@@ -230,7 +231,7 @@ The live planner asked for clarification and did not invent a mall.
 
 Case 1 failed because the live planner asked which Signal Hill to use.
 
-Case 2 failed because the live planner asked which downtown to use as the starting point.
+Case 2 failed because the live planner asked to confirm the place for `downtown`.
 
 Case 3 passed because the live planner asked which mall to use and did not invent a mall.
 
@@ -246,7 +247,7 @@ This card records only cases 1, 2, and 3.
 
 Mocked tests show that the server can plan or clarify correctly when the model reply is already in the expected shape.
 
-The live run shows what the updated model and lookup path actually returned for these three request strings.
+The live run shows what the running app returned for these three request strings after WF-58.
 
 A mocked pass does not override a live fail. The pass or fail lines above use the live outcomes.
 
