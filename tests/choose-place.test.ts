@@ -947,8 +947,8 @@ describe("choosePlace", () => {
     ).toBe(true);
   });
 
-  it("keeps a mixed street-address pair separate unless the hits share a Mapbox id", () => {
-    const withoutStreet: Place = {
+  it("collapses mixed landmark, street, and addressed POI hits for the same place in one municipality", () => {
+    const landmark: Place = {
       name: "Signal Hill",
       longitude: -52.6814,
       latitude: 47.5707,
@@ -957,23 +957,28 @@ describe("choosePlace", () => {
       mapboxId: "poi.signal-hill-landmark",
       ...newfoundlandContext,
     };
-    const withStreet: Place = {
-      ...withoutStreet,
-      mapboxId: "poi.signal-hill-address",
-      fullAddress: "230 Signal Hill Road, St. John's, Newfoundland and Labrador, Canada",
+    const street: Place = {
+      name: "Signal Hill",
+      longitude: -52.6816,
+      latitude: 47.5709,
+      featureType: "street",
+      fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "street.signal-hill",
+      ...newfoundlandContext,
     };
-    const mixed = clarificationOf(
-      choosePlace("Signal Hill", [withoutStreet, withStreet]),
-    );
-    expect(mixed.options).toHaveLength(2);
-
-    const sharedId: Place = {
-      ...withStreet,
-      mapboxId: "poi.signal-hill-landmark",
+    const addressed: Place = {
+      name: "Signal Hill",
+      longitude: -52.6815,
+      latitude: 47.5708,
+      featureType: "poi",
+      fullAddress:
+        "230 Signal Hill Road, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.signal-hill-address",
+      ...newfoundlandContext,
     };
     expect(
-      resolvedPlace(choosePlace("Signal Hill", [withoutStreet, sharedId])),
-    ).toEqual(withoutStreet);
+      resolvedPlace(choosePlace("Signal Hill", [landmark, street, addressed])),
+    ).toEqual(landmark);
   });
 
   it("treats a leading the as optional in both directions", () => {

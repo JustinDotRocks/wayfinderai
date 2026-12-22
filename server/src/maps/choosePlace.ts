@@ -303,13 +303,10 @@ function sameResult(left: Place, right: Place): boolean {
 
   const leftStreet = streetAddress(left);
   const rightStreet = streetAddress(right);
-  if (!leftStreet && !rightStreet) {
-    return true;
+  if (leftStreet && rightStreet && leftStreet !== rightStreet) {
+    return false;
   }
-  if (leftStreet && rightStreet && leftStreet === rightStreet) {
-    return true;
-  }
-  return false;
+  return true;
 }
 
 function sameIncompleteResult(left: Place, right: Place): boolean {
@@ -334,17 +331,18 @@ function normalizedField(value: string | undefined): string | undefined {
 }
 
 function streetAddress(place: Place): string | undefined {
-  if (isStreetOrAddress(place)) {
-    return normalizedStreet(place.name);
+  const candidate = streetAddressCandidate(place);
+  if (!candidate || !looksLikeStreetAddress(candidate)) {
+    return undefined;
   }
-  const firstSegment = place.fullAddress?.split(",")[0];
-  if (firstSegment && looksLikeStreetAddress(firstSegment)) {
-    return normalizedStreet(firstSegment);
+  return normalizedStreet(candidate);
+}
+
+function streetAddressCandidate(place: Place): string | undefined {
+  if (place.featureType === "address" || place.featureType === undefined) {
+    return place.name;
   }
-  if (place.featureType === undefined && looksLikeStreetAddress(place.name)) {
-    return normalizedStreet(place.name);
-  }
-  return undefined;
+  return place.fullAddress?.split(",")[0];
 }
 
 function normalizedStreet(value: string): string | undefined {

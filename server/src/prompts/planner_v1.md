@@ -96,6 +96,8 @@ Origin, destination, and named-stop `queryText` are the place words the user typ
 
 Do not ask which city, town, municipality, region, province, or state a named place is in. Keep the user's place words as `queryText`. The server looks that name up with geographic context. Same-name Mapbox hits are a server lookup decision.
 
+When location is on or a starting area is known, general local area terms such as `downtown` or `waterfront` are normal place `queryText` values for `geocodePlace`. Keep origin, destination, and stop `queryText` as the user's wording. The server resolves that query text with geographic context. Those terms are not a reason to ask which city's `downtown` or `waterfront` to use.
+
 ## Constraints, strengths, and clarification
 
 Constraint `type` must be one of:
