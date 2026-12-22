@@ -4,6 +4,7 @@ import {
   type Place,
   type PlaceChoice,
 } from "../server/src/maps/index.ts";
+import { uniquePlaceLabels } from "../server/src/maps/choosePlace.ts";
 
 const newfoundlandContext = {
   regionName: "Newfoundland and Labrador",
@@ -549,13 +550,21 @@ describe("choosePlace", () => {
     );
   });
 
-  it("keeps two hits with different Mapbox feature ids distinct even when name, type, and coordinates match", () => {
-    const left: Place = { ...signalHillNl, mapboxId: "poi.one" };
-    const right: Place = { ...signalHillNl, mapboxId: "poi.two" };
-    clarificationOf(choosePlace("Signal Hill", [left, right]));
+  it("collapses overlapping same-municipality landmark hits even when Mapbox ids differ", () => {
+    const first: Place = { ...signalHillNl, mapboxId: "poi.one" };
+    const overlapping: Place = {
+      ...signalHillNl,
+      name: "SIGNAL HILL",
+      mapboxId: "poi.two",
+      longitude: -52.6815,
+      latitude: 47.5708,
+    };
+    expect(
+      resolvedPlace(choosePlace("Signal Hill", [first, overlapping])),
+    ).toEqual(first);
   });
 
-  it("collapses two hits with no feature id only when name, feature type, and exact coordinates match", () => {
+  it("collapses two hits with no feature id when name, municipality, and region match", () => {
     const duplicate: Place = { ...signalHillNl };
     expect(
       resolvedPlace(choosePlace("Signal Hill", [signalHillNl, duplicate])),
@@ -565,13 +574,59 @@ describe("choosePlace", () => {
       ...signalHillNl,
       longitude: -52.6815,
     };
-    clarificationOf(choosePlace("Signal Hill", [signalHillNl, nearby]));
+    expect(
+      resolvedPlace(choosePlace("Signal Hill", [signalHillNl, nearby])),
+    ).toEqual(signalHillNl);
   });
 
-  it("keeps a mixed-id pair distinct", () => {
+  it("collapses a mixed-id pair for the same landmark in one municipality", () => {
     const withId: Place = { ...signalHillNl, mapboxId: "poi.signal-hill" };
     const withoutId: Place = { ...signalHillNl };
-    clarificationOf(choosePlace("Signal Hill", [withId, withoutId]));
+    expect(
+      resolvedPlace(choosePlace("Signal Hill", [withId, withoutId])),
+    ).toEqual(withId);
+  });
+
+  it("keeps same-name hits in different municipalities separate", () => {
+    const millTownHill: Place = {
+      ...signalHillNl,
+      placeName: "Conception Bay South",
+      longitude: -52.95,
+      latitude: 47.52,
+      mapboxId: "poi.signal-hill-cbs",
+    };
+    const result = clarificationOf(
+      choosePlace("Signal Hill", [
+        { ...signalHillNl, mapboxId: "poi.signal-hill-stjohns" },
+        millTownHill,
+      ]),
+    );
+    expect(result.options).toHaveLength(2);
+    expect(result.options.some((option) => option.includes("St. John's"))).toBe(
+      true,
+    );
+    expect(
+      result.options.some((option) => option.includes("Conception Bay South")),
+    ).toBe(true);
+  });
+
+  it("does not treat clarification labels that differ only by capitalization as distinct options", () => {
+    const titled: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+      mapboxId: "poi.one",
+    };
+    const shouted: Place = {
+      ...titled,
+      name: "SIGNAL HILL",
+      mapboxId: "poi.two",
+    };
+    expect(uniquePlaceLabels([titled, shouted])).toBeUndefined();
+    const result = clarificationOf(choosePlace("Signal Hill", [titled, shouted]));
+    expect(result.question.toLowerCase()).toContain("specific");
+    expect(result.options).toEqual(["I will type the place name"]);
   });
 
   it("does not treat 12-14 Main St as 1214 Main Street", () => {
@@ -784,7 +839,7 @@ describe("choosePlace", () => {
     ).toEqual(newfoundlandHill);
   });
 
-  it("uses locality names to distinguish same-name results in the same municipality", () => {
+  it("collapses a locality-only same-name pair with no street address in one municipality", () => {
     const eastLocality: Place = {
       name: "Central Cafe",
       longitude: -52.708,
@@ -803,20 +858,12 @@ describe("choosePlace", () => {
       mapboxId: "poi.central-cafe-georgetown",
       ...newfoundlandContext,
     };
-    const result = clarificationOf(
-      choosePlace("Central Cafe", [eastLocality, westLocality]),
-    );
-    expect(result.options).toHaveLength(2);
-    expect(result.options.some((option) => option.includes("Quidi Vidi"))).toBe(
-      true,
-    );
-    expect(result.options.some((option) => option.includes("Georgestown"))).toBe(
-      true,
-    );
-    expect(JSON.stringify(result)).not.toMatch(/poi\.central-cafe|mapbox/i);
+    expect(
+      resolvedPlace(choosePlace("Central Cafe", [eastLocality, westLocality])),
+    ).toEqual(eastLocality);
   });
 
-  it("asks for more specific information when same-name results cannot be distinguished", () => {
+  it("collapses indistinguishable same-name results with no street address", () => {
     const left: Place = {
       name: "Central Cafe",
       longitude: -52.708,
@@ -833,9 +880,40 @@ describe("choosePlace", () => {
       mapboxId: "poi.two",
       ...newfoundlandContext,
     };
-    const result = clarificationOf(choosePlace("Central Cafe", [left, right]));
-    expect(result.question.toLowerCase()).toContain("specific");
-    expect(result.options).toEqual(["I will type the place name"]);
+    expect(resolvedPlace(choosePlace("Central Cafe", [left, right]))).toEqual(
+      left,
+    );
+  });
+
+  it("keeps same-name businesses with different street addresses as two clarification options", () => {
+    const waterStreet: Place = {
+      name: "Central Cafe",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "poi",
+      fullAddress: "12 Water Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-water",
+      ...newfoundlandContext,
+    };
+    const duckworth: Place = {
+      name: "Central Cafe",
+      longitude: -52.71,
+      latitude: 47.567,
+      featureType: "poi",
+      fullAddress: "40 Duckworth Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-duckworth",
+      ...newfoundlandContext,
+    };
+    const result = clarificationOf(
+      choosePlace("Central Cafe", [waterStreet, duckworth]),
+    );
+    expect(result.options).toHaveLength(2);
+    expect(result.options.some((option) => option.includes("12 Water Street"))).toBe(
+      true,
+    );
+    expect(
+      result.options.some((option) => option.includes("40 Duckworth Street")),
+    ).toBe(true);
   });
 
   it("treats a leading the as optional in both directions", () => {

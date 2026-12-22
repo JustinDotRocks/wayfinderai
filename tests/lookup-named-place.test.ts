@@ -452,25 +452,23 @@ describe("lookupNamedPlace same-name locality", () => {
     ).resolves.toMatchObject({ status: "resolved", place: local });
   });
 
-  it("still asks when two exact matches remain inside the active municipality", async () => {
+  it("collapses two exact street matches that share a name and municipality", async () => {
+    const first = streetHit("Harbor City", 10.1, 20.1, {
+      neighborhoodName: "North End",
+    });
     const adapter = createMockAdapter(async () => [
-      streetHit("Harbor City", 10.1, 20.1, { neighborhoodName: "North End" }),
+      first,
       streetHit("Harbor City", 10.2, 20.2, { neighborhoodName: "South End" }),
     ]);
 
-    const result = await lookupNamedPlace(
-      adapter,
-      "12 Cedar Street",
-      undefined,
-      lookupContext("Harbor City"),
-    );
-    expect(result.status).toBe("clarification");
-    if (result.status === "clarification") {
-      expect(result.question).toBe(
-        'Which place did you mean for "12 Cedar Street"?',
-      );
-      expect(result.options.length).toBeGreaterThan(1);
-    }
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "12 Cedar Street",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: first });
   });
 
   it("still asks when several exact matches remain and no active municipality is available", async () => {
@@ -545,14 +543,15 @@ describe("lookupNamedPlace same-name locality", () => {
     }
   });
 
-  it("keeps the which-place question and a typed option when pre-filter labels are not unique", async () => {
+  it("collapses reverse-filled street hits that share a name, city, and street address", async () => {
+    const first: Place = {
+      name: "12 Cedar Street",
+      longitude: 11.1,
+      latitude: 21.1,
+      featureType: "address",
+    };
     const adapter = createMockAdapter(async () => [
-      {
-        name: "12 Cedar Street",
-        longitude: 11.1,
-        latitude: 21.1,
-        featureType: "address",
-      },
+      first,
       {
         name: "12 Cedar Street",
         longitude: 12.1,
@@ -567,11 +566,8 @@ describe("lookupNamedPlace same-name locality", () => {
       countryCode: "EX",
     }));
 
-    const result = await lookupNamedPlace(
-      adapter,
-      "12 Cedar Street",
-      undefined,
-      {
+    await expect(
+      lookupNamedPlace(adapter, "12 Cedar Street", undefined, {
         reverse: {
           remaining: () => 8,
           lookup: async () => ({
@@ -590,16 +586,11 @@ describe("lookupNamedPlace same-name locality", () => {
           countryName: "Exampleland",
           countryCode: "EX",
         },
-      },
-    );
-    expect(result.status).toBe("clarification");
-    if (result.status === "clarification") {
-      expect(result.question).toBe(
-        'Which place did you mean for "12 Cedar Street"?',
-      );
-      expect(result.options).toContain("I will type the place name");
-      expect(result.options.length).toBeGreaterThan(0);
-    }
+      }),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: { name: "12 Cedar Street", placeName: "Mill Town" },
+    });
   });
 
   it("resolves one exact match in a neighboring town of the same region", async () => {
@@ -890,7 +881,7 @@ describe("lookupNamedPlace optional the and fallback confirmation", () => {
     }
   });
 
-  it("falls back to a typed name when fallback labels are not unique", async () => {
+  it("collapses fallback hits with the same name, city, and no street address", async () => {
     const left: Place = {
       name: "Harbor Observation Deck",
       longitude: 10.2,
@@ -915,7 +906,9 @@ describe("lookupNamedPlace optional the and fallback confirmation", () => {
     );
     expect(result.status).toBe("clarification");
     if (result.status === "clarification") {
-      expect(result.options).toEqual(["I will type the place name"]);
+      expect(result.question).toMatch(/^Please confirm the place/);
+      expect(result.options.join(" ")).toContain("Harbor Observation Deck");
+      expect(result.options).toContain("I will type the place name");
     }
   });
 

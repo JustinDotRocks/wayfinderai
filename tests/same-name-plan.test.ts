@@ -1033,7 +1033,7 @@ describe("POST /api/trips/plan same-name places", () => {
     );
   });
 
-  it("keeps a clarification when the origin municipality has two or more exact hits", async () => {
+  it("collapses overlapping exact street hits in the origin municipality", async () => {
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
     );
@@ -1057,11 +1057,13 @@ describe("POST /api/trips/plan same-name places", () => {
       currentLocation: gpsFix,
     });
     expect(result.status).toBe(200);
-    expectWhichCedarClarification(result.body);
-    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(result.body.status).toBe("planned");
+    expect((result.body.destination as { longitude: number }).longitude).toBe(
+      11.1,
+    );
   });
 
-  it("keeps the original clarification when the GPS municipality is not uniquely decisive", async () => {
+  it("uses the GPS municipality only when collapsed exact hits leave one local match", async () => {
     const sessionId = await createSession();
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
@@ -1100,8 +1102,10 @@ describe("POST /api/trips/plan same-name places", () => {
       currentLocation: gpsFix,
     });
     expect(twoHarborHits.status).toBe(200);
-    expectWhichCedarClarification(twoHarborHits.body);
-    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(twoHarborHits.body.status).toBe("planned");
+    expect(
+      (twoHarborHits.body.destination as { longitude: number }).longitude,
+    ).toBe(10.2);
   });
 
   it("does not fall back to the GPS municipality when a manual area or starting address is set", async () => {
