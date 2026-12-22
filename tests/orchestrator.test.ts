@@ -12,28 +12,15 @@ import {
   type TripPlan,
 } from "../server/src/orchestrator/index.ts";
 
-const plannerPrompt = readFileSync(
-  resolve(process.cwd(), "server/src/prompts/planner_v1.md"),
-  "utf8",
-);
-
-function extractJsonExample(heading: string): unknown {
-  const headingIndex = plannerPrompt.indexOf(heading);
-  if (headingIndex === -1) {
-    throw new Error(`Missing heading ${heading} in planner_v1.md`);
-  }
-
-  const afterHeading = plannerPrompt.slice(headingIndex);
-  const match = afterHeading.match(/```json\n([\s\S]*?)\n```/);
-  if (!match) {
-    throw new Error(`Missing JSON block under ${heading}`);
-  }
-
-  return JSON.parse(match[1]) as unknown;
-}
-
 function completePlan(): TripPlan {
-  return parseTripPlan(extractJsonExample("## Example: complete plan"));
+  return parseTripPlan(
+    JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), "tests/fixtures/trip-plan-complete.json"),
+        "utf8",
+      ),
+    ) as unknown,
+  );
 }
 
 function mallClarificationPlan(): TripPlan {

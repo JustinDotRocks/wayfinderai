@@ -4,6 +4,7 @@ export type Place = {
   name: string;
   longitude: number;
   latitude: number;
+  mapboxId?: string;
   fullAddress?: string;
   regionName?: string;
   regionCode?: string;
@@ -13,6 +14,7 @@ export type Place = {
   placeName?: string;
   localityName?: string;
   neighborhoodName?: string;
+  districtName?: string;
   featureType?: string;
 };
 
@@ -38,12 +40,28 @@ export class MapboxAdapterError extends Error {
   }
 }
 
+export type PlaceChoice =
+  | { status: "resolved"; place: Place }
+  | {
+      status: "clarification";
+      question: string;
+      options: string[];
+    };
+
+export class PlaceClarificationError extends Error {
+  readonly question: string;
+  readonly options: string[];
+
+  constructor(question: string, options: string[]) {
+    super(question);
+    this.name = "PlaceClarificationError";
+    this.question = question;
+    this.options = options;
+  }
+}
+
 export interface MapboxAdapter {
-  geocodePlace(
-    query: string,
-    proximity?: Coordinates,
-    country?: string,
-  ): Promise<Place[]>;
+  geocodePlace(query: string, proximity?: Coordinates): Promise<Place[]>;
   searchNearbyPlaces(input: {
     query: string;
     longitude: number;

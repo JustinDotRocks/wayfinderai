@@ -27,6 +27,7 @@ const downtown: Place = {
   name: "Downtown",
   longitude: -52.71,
   latitude: 47.56,
+  featureType: "neighborhood",
 };
 
 const signalHill: Place = {
@@ -412,7 +413,7 @@ describe("save draft trip from a plan", () => {
     }
   });
 
-  it("saves the user's downtown query text after a Mapbox context retry", async () => {
+  it("saves the user's downtown query text after a named Search Box lookup", async () => {
     const livePlan = parseTripPlan({
       objective: "fastest",
       origin: { queryText: "downtown St. John's, NL", category: null },
@@ -444,48 +445,44 @@ describe("save draft trip from a plan", () => {
       ],
     });
     modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
-    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(
-      async (query, _proximity, country) => {
-        const key = query.trim().toLowerCase();
-        if (key === "downtown st. john's, nl" && !country) {
-          return [
-            {
-              name: "Saint Johns Place",
-              longitude: -73.95,
-              latitude: 40.67,
-              regionCode: "NY",
-              countryCode: "US",
-            },
-          ];
-        }
-        if (key === "st. john's, nl" || (key === "downtown st. john's, nl" && country === "CA")) {
-          return [
-            {
-              name: "St. John's",
-              longitude: -52.7126,
-              latitude: 47.5615,
-              regionName: "Newfoundland and Labrador",
-              regionCode: "NL",
-              countryCode: "CA",
-              placeName: "St. John's",
-            },
-          ];
-        }
-        if (key.includes("signal hill")) {
-          return [
-            {
-              name: "Signal Hill",
-              longitude: -52.6814,
-              latitude: 47.5707,
-              regionCode: "NL",
-              countryCode: "CA",
-              placeName: "St. John's",
-            },
-          ];
-        }
-        return [];
-      },
-    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "downtown st. john's, nl") {
+        return [
+          {
+            name: "Saint Johns Place",
+            longitude: -73.95,
+            latitude: 40.67,
+            regionCode: "NY",
+            countryCode: "US",
+          },
+          {
+            name: "Downtown St. John's",
+            longitude: -52.711,
+            latitude: 47.562,
+            featureType: "neighborhood",
+            regionName: "Newfoundland and Labrador",
+            regionCode: "NL",
+            countryCode: "CA",
+            placeName: "St. John's",
+          },
+        ];
+      }
+      if (key.includes("signal hill")) {
+        return [
+          {
+            name: "Signal Hill",
+            longitude: -52.6814,
+            latitude: 47.5707,
+            featureType: "poi",
+            regionCode: "NL",
+            countryCode: "CA",
+            placeName: "St. John's",
+          },
+        ];
+      }
+      return [];
+    });
     const sessionId = await createSession();
 
     const response = await postPlan(sessionId, {
@@ -504,11 +501,64 @@ describe("save draft trip from a plan", () => {
       "downtown St. John's, NL",
       "Signal Hill, St. John's, NL",
     ]);
-    expect(trip.stops.every((stop) => stop.queryText !== "St. John's")).toBe(true);
+    expect(trip.stops.every((stop) => stop.queryText !== "Downtown St. John's")).toBe(
+      true,
+    );
     expect(JSON.stringify(trip)).not.toMatch(
       /Newfoundland and Labrador|regionCode|countryCode|Saint Johns Place/,
     );
     expect(containsPreciseLocation(trip.evaluationEvents)).toBe(false);
+    const fresh = createMockMapbox();
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(fresh.geocodePlace);
+  });
+
+  it("does not save a trip when named-place lookup asks for clarification", async () => {
+    const livePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Signal Hill", category: "landmark" },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Signal Hill" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["current location", "Signal Hill"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Signal Hill",
+        longitude: -52.6814,
+        latitude: 47.5707,
+        featureType: "poi",
+        regionName: "Newfoundland and Labrador",
+        placeName: "St. John's",
+      },
+      {
+        name: "Signal Hill",
+        longitude: -118.167,
+        latitude: 33.804,
+        featureType: "poi",
+        regionName: "California",
+        placeName: "Signal Hill",
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await postPlan(sessionId, {
+      tripRequest: "Drive from current location to Signal Hill",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe("clarification");
+    expect(response.body).not.toHaveProperty("tripId");
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
     const fresh = createMockMapbox();
     vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(fresh.geocodePlace);
   });

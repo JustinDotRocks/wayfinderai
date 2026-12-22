@@ -1,0 +1,28 @@
+{
+  "objective": "fastest",
+  "origin": {
+    "queryText": "current location",
+    "category": null
+  },
+  "destination": {
+    "queryText": "Signal Hill",
+    "category": "landmark"
+  },
+  "stops": [
+    {
+      "queryText": "the museum",
+      "category": "museum",
+      "plannedDurationMin": null,
+      "kind": "waypoint"
+    }
+  ],
+  "constraints": [],
+  "clarification": {
+    "question": "Which museum should this stop use?",
+    "options": [
+      "A museum near Signal Hill",
+      "I will type the museum name"
+    ]
+  },
+  "proposedToolCalls": []
+}

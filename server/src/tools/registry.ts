@@ -1,8 +1,10 @@
 import type { ZodType } from "zod";
 import {
   lookupNamedPlace,
+  PlaceClarificationError,
   type Coordinates,
   type MapboxAdapter,
+  type Place,
 } from "../maps/index.js";
 import { ToolRegistryError } from "./errors.js";
 import {
@@ -15,7 +17,7 @@ export type ToolContext = {
   currentLocation?: Coordinates;
   resolvedPlaces?: Record<string, Coordinates>;
   proximity?: Coordinates;
-  placeCache?: Record<string, Coordinates>;
+  placeCache?: Record<string, Place>;
 };
 
 const CURRENT_LOCATION = "current location";
@@ -130,23 +132,20 @@ async function resolveCoordinates(
     return cached;
   }
 
-  const place = context?.proximity
+  const lookup = context?.proximity
     ? await lookupNamedPlace(adapter, queryText, context.proximity)
     : await lookupNamedPlace(adapter, queryText);
-  if (!place) {
-    throw new ToolRegistryError(
-      "place_not_found",
-      "No place found for the given query",
-    );
+  if (lookup.status === "clarification") {
+    throw new PlaceClarificationError(lookup.question, lookup.options);
   }
-  const coordinates = {
+  const place = lookup.place;
+  if (context?.placeCache) {
+    context.placeCache[normalizeQuery(queryText)] = place;
+  }
+  return {
     longitude: place.longitude,
     latitude: place.latitude,
   };
-  if (context?.placeCache) {
-    context.placeCache[normalizeQuery(queryText)] = coordinates;
-  }
-  return coordinates;
 }
 
 function geocodeQuery(
@@ -183,7 +182,31 @@ function lookupPlaceCache(
   queryText: string,
   context: ToolContext | undefined,
 ): Coordinates | undefined {
-  return lookupCoordinateMap(queryText, context?.placeCache);
+  const place = lookupCachedPlace(queryText, context?.placeCache);
+  if (!place) {
+    return undefined;
+  }
+  return {
+    longitude: place.longitude,
+    latitude: place.latitude,
+  };
+}
+
+function lookupCachedPlace(
+  queryText: string,
+  places: Record<string, Place> | undefined,
+): Place | undefined {
+  if (!places) {
+    return undefined;
+  }
+
+  const key = normalizeQuery(queryText);
+  for (const [query, place] of Object.entries(places)) {
+    if (normalizeQuery(query) === key) {
+      return place;
+    }
+  }
+  return undefined;
 }
 
 function lookupCoordinateMap(

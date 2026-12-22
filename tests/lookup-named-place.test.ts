@@ -3,6 +3,7 @@ import {
   lookupNamedPlace,
   type MapboxAdapter,
   type Place,
+  type PlaceChoice,
   type Route,
 } from "../server/src/maps/index.ts";
 
@@ -21,41 +22,15 @@ const newfoundlandContext = {
   regionCodeFull: "CA-NL",
   countryName: "Canada",
   countryCode: "CA",
-};
-
-const newYorkContext = {
-  regionName: "New York",
-  regionCode: "NY",
-  regionCodeFull: "US-NY",
-  countryName: "United States",
-  countryCode: "US",
-  placeName: "Freeport",
-};
-
-const saintJohnsPlaceNy: Place = {
-  name: "Saint Johns Place",
-  longitude: -73.95,
-  latitude: 40.67,
-  fullAddress: "Saint Johns Place, Freeport, New York, United States",
-  ...newYorkContext,
-};
-
-const stJohnsNl: Place = {
-  name: "St. John's",
-  longitude: -52.7126,
-  latitude: 47.5615,
-  fullAddress: "St. John's, Newfoundland and Labrador, Canada",
-  ...newfoundlandContext,
   placeName: "St. John's",
 };
 
-const cornerBrookNl: Place = {
-  name: "Corner Brook",
-  longitude: -57.9526,
-  latitude: 48.9500,
-  fullAddress: "Corner Brook, Newfoundland and Labrador, Canada",
+const downtownNamedCityNl: Place = {
+  name: "Downtown St. John's",
+  longitude: -52.711,
+  latitude: 47.562,
+  featureType: "neighborhood",
   ...newfoundlandContext,
-  placeName: "Corner Brook",
 };
 
 const signalHillNl: Place = {
@@ -63,8 +38,58 @@ const signalHillNl: Place = {
   longitude: -52.6814,
   latitude: 47.5707,
   fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+  featureType: "poi",
   ...newfoundlandContext,
-  placeName: "St. John's",
+};
+
+const manuelsRiver: Place = {
+  name: "Manuels River",
+  longitude: -52.951,
+  latitude: 47.527,
+  featureType: "poi",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "Conception Bay South",
+};
+
+const manuelsRiverLinearPark: Place = {
+  name: "Manuels River Linear Park",
+  longitude: -52.946,
+  latitude: 47.521,
+  featureType: "poi",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "Conception Bay South",
+};
+
+const riversideAvenue: Place = {
+  name: "Riverside Avenue",
+  longitude: -66.06,
+  latitude: 45.96,
+  featureType: "street",
+  regionName: "New Brunswick",
+  countryName: "Canada",
+  countryCode: "CA",
+};
+
+const saintJohnsStreet: Place = {
+  name: "Saint Johns Street",
+  longitude: -52.7,
+  latitude: 47.55,
+  featureType: "street",
+  ...newfoundlandContext,
+};
+
+const stJohnsAirport: Place = {
+  name: "St. John's Airport",
+  longitude: -52.7519,
+  latitude: 47.6186,
+  featureType: "poi",
+  ...newfoundlandContext,
 };
 
 const gpsFix = { longitude: -52.7, latitude: 47.55 };
@@ -79,145 +104,68 @@ function createMockAdapter(
   };
 }
 
-function queryKey(query: string): string {
-  return query.trim().toLowerCase();
+function resolvedPlace(result: PlaceChoice): Place {
+  expect(result.status).toBe("resolved");
+  if (result.status !== "resolved") {
+    throw new Error("Expected a resolved place");
+  }
+  return result.place;
 }
 
 describe("lookupNamedPlace", () => {
-  it("retries downtown St. John's, NL with country and locality proximity after US-only hits", async () => {
-    const adapter = createMockAdapter(async (query, _proximity, country) => {
-      const key = queryKey(query);
-      if (key === "downtown st. john's, nl" && !country) {
-        return [saintJohnsPlaceNy];
-      }
-      if (key === "st. john's, nl") {
-        return [stJohnsNl];
-      }
-      if (key === "downtown st. john's, nl" && country === "CA") {
-        return [stJohnsNl];
-      }
-      return [];
-    });
+  it("resolves downtown St. John's from one Search Box lookup of an exact name", async () => {
+    const adapter = createMockAdapter(async () => [
+      saintJohnsStreet,
+      downtownNamedCityNl,
+    ]);
 
     await expect(
-      lookupNamedPlace(adapter, "downtown St. John's, NL"),
-    ).resolves.toEqual(stJohnsNl);
-
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
-      1,
-      "downtown St. John's, NL",
-    );
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(2, "St. John's, NL");
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
-      3,
-      "downtown St. John's, NL",
-      { longitude: stJohnsNl.longitude, latitude: stJohnsNl.latitude },
-      "CA",
-    );
-    for (const call of vi.mocked(adapter.geocodePlace).mock.calls) {
-      expect(call.includes(undefined)).toBe(false);
-    }
+      lookupNamedPlace(adapter, "downtown St. John's"),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+    expect(adapter.geocodePlace).toHaveBeenCalledWith("downtown St. John's");
   });
 
-  it("uses the same general retry path for downtown Corner Brook, NL", async () => {
-    const adapter = createMockAdapter(async (query, _proximity, country) => {
-      const key = queryKey(query);
-      if (key === "downtown corner brook, nl" && !country) {
-        return [saintJohnsPlaceNy];
-      }
-      if (key === "corner brook, nl") {
-        return [cornerBrookNl];
-      }
-      if (key === "downtown corner brook, nl" && country === "CA") {
-        return [cornerBrookNl];
-      }
-      return [];
-    });
-
-    await expect(
-      lookupNamedPlace(adapter, "downtown Corner Brook, NL"),
-    ).resolves.toEqual(cornerBrookNl);
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(2, "Corner Brook, NL");
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
-      3,
-      "downtown Corner Brook, NL",
-      { longitude: cornerBrookNl.longitude, latitude: cornerBrookNl.latitude },
-      "CA",
-    );
-  });
-
-  it("keeps caller proximity on the retry and still sends country", async () => {
-    const adapter = createMockAdapter(async (query, _proximity, country) => {
-      const key = queryKey(query);
-      if (key === "downtown st. john's, nl" && !country) {
-        return [saintJohnsPlaceNy];
-      }
-      if (key === "st. john's, nl") {
-        return [stJohnsNl];
-      }
-      if (key === "downtown st. john's, nl" && country === "CA") {
-        return [stJohnsNl];
-      }
-      return [];
-    });
+  it("keeps caller proximity on the single named lookup", async () => {
+    const adapter = createMockAdapter(async () => [downtownNamedCityNl]);
 
     await expect(
       lookupNamedPlace(adapter, "downtown St. John's, NL", gpsFix),
-    ).resolves.toEqual(stJohnsNl);
-
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
-      1,
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+    expect(adapter.geocodePlace).toHaveBeenCalledWith(
       "downtown St. John's, NL",
       gpsFix,
-    );
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
-      2,
-      "St. John's, NL",
-      gpsFix,
-    );
-    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
-      3,
-      "downtown St. John's, NL",
-      gpsFix,
-      "CA",
     );
   });
 
   it("does not choose Signal Hill for a downtown query", async () => {
-    const adapter = createMockAdapter(async (query, _proximity, country) => {
-      const key = queryKey(query);
-      if (key === "downtown st. john's, nl" && !country) {
-        return [signalHillNl];
-      }
-      if (key === "st. john's, nl") {
-        return [stJohnsNl];
-      }
-      if (key === "downtown st. john's, nl" && country === "CA") {
-        return [signalHillNl, stJohnsNl];
-      }
-      return [];
-    });
+    const adapter = createMockAdapter(async () => [
+      signalHillNl,
+      downtownNamedCityNl,
+    ]);
 
     await expect(
       lookupNamedPlace(adapter, "downtown St. John's, NL"),
-    ).resolves.toEqual(stJohnsNl);
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
   });
 
-  it("returns undefined when a downtown retry still yields only Signal Hill", async () => {
-    const adapter = createMockAdapter(async (query, _proximity, country) => {
-      const key = queryKey(query);
-      if (key === "downtown st. john's, nl") {
-        return [signalHillNl];
-      }
-      if (key === "st. john's, nl") {
-        return [stJohnsNl];
-      }
-      return [];
-    });
+  it("returns clarification when a downtown lookup yields only Signal Hill", async () => {
+    const adapter = createMockAdapter(async () => [signalHillNl]);
 
-    await expect(
-      lookupNamedPlace(adapter, "downtown St. John's, NL"),
-    ).resolves.toBeUndefined();
+    const result = await lookupNamedPlace(adapter, "downtown St. John's, NL");
+    expect(result.status).toBe("clarification");
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
   });
 
   it("still resolves Signal Hill, St. John's, NL to Signal Hill", async () => {
@@ -225,30 +173,97 @@ describe("lookupNamedPlace", () => {
 
     await expect(
       lookupNamedPlace(adapter, "Signal Hill, St. John's, NL"),
-    ).resolves.toEqual(signalHillNl);
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: signalHillNl,
+    });
     expect(adapter.geocodePlace).toHaveBeenCalledOnce();
     expect(adapter.geocodePlace).toHaveBeenCalledWith(
       "Signal Hill, St. John's, NL",
     );
   });
 
-  it("returns undefined when the retry still has no surviving candidate", async () => {
-    const adapter = createMockAdapter(async (query, _proximity, country) => {
-      const key = queryKey(query);
-      if (key === "downtown st. john's, nl") {
-        return [saintJohnsPlaceNy];
-      }
-      if (key === "st. john's, nl") {
-        return [stJohnsNl];
-      }
-      if (country === "CA") {
-        return [saintJohnsPlaceNy];
-      }
-      return [];
-    });
+  it("returns clarification when a compound-region component is the only unmatched qualifier", async () => {
+    const adapter = createMockAdapter(async () => [signalHillNl]);
+
+    const newfoundland = await lookupNamedPlace(
+      adapter,
+      "Signal Hill, Newfoundland",
+    );
+    const labrador = await lookupNamedPlace(adapter, "Signal Hill, Labrador");
+    expect(newfoundland.status).toBe("clarification");
+    expect(labrador.status).toBe("clarification");
+  });
+
+  it("resolves Signal Hill when the full compound region name matches", async () => {
+    const adapter = createMockAdapter(async () => [signalHillNl]);
 
     await expect(
-      lookupNamedPlace(adapter, "downtown St. John's, NL"),
-    ).resolves.toBeUndefined();
+      lookupNamedPlace(adapter, "Signal Hill, Newfoundland and Labrador"),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: signalHillNl,
+    });
+  });
+
+  it("does not choose Riverside Avenue for Manuels River", async () => {
+    const adapter = createMockAdapter(async () => [
+      riversideAvenue,
+      manuelsRiver,
+    ]);
+
+    expect(
+      resolvedPlace(
+        await lookupNamedPlace(
+          adapter,
+          "Manuels River, Conception Bay South, Newfoundland and Labrador",
+        ),
+      ),
+    ).toEqual(manuelsRiver);
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+  });
+
+  it("returns clarification for a partial-only longer Manuels River name", async () => {
+    const adapter = createMockAdapter(async () => [
+      riversideAvenue,
+      manuelsRiverLinearPark,
+    ]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "Manuels River, Conception Bay South, Newfoundland and Labrador",
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.options.join(" ")).not.toContain("Riverside Avenue");
+    }
+  });
+
+  it("does not choose Saint Johns Street or St. John's Airport for downtown St. John's", async () => {
+    const adapter = createMockAdapter(async () => [
+      saintJohnsStreet,
+      stJohnsAirport,
+      downtownNamedCityNl,
+    ]);
+
+    await expect(
+      lookupNamedPlace(adapter, "downtown St. John's"),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownNamedCityNl,
+    });
+  });
+
+  it("returns clarification when Search Box has no matching place", async () => {
+    const adapter = createMockAdapter(async () => [
+      riversideAvenue,
+      saintJohnsStreet,
+    ]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "Manuels River, Conception Bay South, Newfoundland and Labrador",
+    );
+    expect(result.status).toBe("clarification");
   });
 });

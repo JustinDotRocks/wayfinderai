@@ -6,28 +6,14 @@ import {
   type TripPlan,
 } from "../server/src/orchestrator/tripPlanSchema.ts";
 
-const plannerPrompt = readFileSync(
-  resolve(process.cwd(), "server/src/prompts/planner_v1.md"),
-  "utf8",
-);
-
-function extractJsonExample(heading: string): unknown {
-  const headingIndex = plannerPrompt.indexOf(heading);
-  if (headingIndex === -1) {
-    throw new Error(`Missing heading ${heading} in planner_v1.md`);
-  }
-
-  const afterHeading = plannerPrompt.slice(headingIndex);
-  const match = afterHeading.match(/```json\n([\s\S]*?)\n```/);
-  if (!match) {
-    throw new Error(`Missing JSON block under ${heading}`);
-  }
-
-  return JSON.parse(match[1]) as unknown;
+function readFixture(name: string): unknown {
+  return JSON.parse(
+    readFileSync(resolve(process.cwd(), "tests/fixtures", name), "utf8"),
+  ) as unknown;
 }
 
 function completePlan(): TripPlan {
-  return parseTripPlan(extractJsonExample("## Example: complete plan"));
+  return parseTripPlan(readFixture("trip-plan-complete.json"));
 }
 
 function clonePlan(plan: TripPlan): Record<string, unknown> {
@@ -35,8 +21,8 @@ function clonePlan(plan: TripPlan): Record<string, unknown> {
 }
 
 describe("trip plan schema", () => {
-  it("parses the complete planner_v1.md example", () => {
-    const parsed = parseTripPlan(extractJsonExample("## Example: complete plan"));
+  it("parses the complete trip-plan fixture", () => {
+    const parsed = parseTripPlan(readFixture("trip-plan-complete.json"));
 
     expect(parsed.objective).toBe("fastest");
     expect(parsed.origin.queryText).toBe("downtown");
@@ -51,10 +37,8 @@ describe("trip plan schema", () => {
     ]);
   });
 
-  it("parses the clarification example with empty proposedToolCalls", () => {
-    const parsed = parseTripPlan(
-      extractJsonExample("## Example: clarification"),
-    );
+  it("parses the clarification fixture with empty proposedToolCalls", () => {
+    const parsed = parseTripPlan(readFixture("trip-plan-clarification.json"));
 
     expect(parsed.origin.queryText).toBe("current location");
     expect(parsed.clarification).toEqual({

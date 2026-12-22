@@ -5,7 +5,10 @@ import {
   logEvaluationEvent,
 } from "../db/logEvaluationEvent.js";
 import { saveDraftTrip } from "../db/saveDraftTrip.js";
-import type { MapboxAdapter } from "../maps/index.js";
+import {
+  PlaceClarificationError,
+  type MapboxAdapter,
+} from "../maps/index.js";
 import type { ModelAdapter } from "../models/index.js";
 import { OrchestratorError } from "../orchestrator/errors.js";
 import {
@@ -116,6 +119,22 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         toolCalls,
         parsed.data.startingAddress,
       );
+      if (draft.status === "clarification") {
+        try {
+          await logLivePlan({
+            startedAt,
+            toolCalls,
+            outcome: "clarification",
+          });
+        } catch {
+          // Return the clarification even if evaluation logging fails.
+        }
+        res.status(200).json({
+          status: "clarification",
+          clarification: draft.clarification,
+        });
+        return;
+      }
       const tripId = await saveDraftTrip({
         sessionId: req.sessionId,
         originalRequest: parsed.data.tripRequest,
@@ -133,6 +152,25 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
       }
       res.status(200).json({ ...draft, tripId });
     } catch (error) {
+      if (error instanceof PlaceClarificationError) {
+        try {
+          await logLivePlan({
+            startedAt,
+            toolCalls,
+            outcome: "clarification",
+          });
+        } catch {
+          // Return the clarification even if evaluation logging fails.
+        }
+        res.status(200).json({
+          status: "clarification",
+          clarification: {
+            question: error.question,
+            options: error.options,
+          },
+        });
+        return;
+      }
       try {
         await logLivePlan({
           startedAt,

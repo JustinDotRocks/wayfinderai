@@ -1,56 +1,70 @@
-import type { Coordinates, Place } from "./types.js";
+import type { Place, PlaceChoice } from "./types.js";
 
-const EARTH_RADIUS_KM = 6371;
-const TIE_DISTANCE_KM = 1;
-const DISTANT_TIE_KM = 200;
 const TWO_LETTER_QUALIFIER = /^[a-z]{2}$/;
+const GENERIC_PLACE_OPTION = "I will type the place name";
+const STREET_SUFFIXES: Record<string, string> = {
+  st: "street",
+  street: "street",
+  rd: "road",
+  road: "road",
+  ave: "avenue",
+  avenue: "avenue",
+  blvd: "boulevard",
+  boulevard: "boulevard",
+  dr: "drive",
+  drive: "drive",
+  ln: "lane",
+  lane: "lane",
+  hwy: "highway",
+  highway: "highway",
+};
 
-export function choosePlace(
-  queryText: string,
-  places: Place[],
-  proximity?: Coordinates,
-): Place | undefined {
-  if (places.length === 0) {
-    return undefined;
-  }
+type NameMatch = "exact" | "partial" | "none";
 
-  const remaining = filterByQualifiers(queryText, places);
-  if (remaining.length === 0) {
-    return undefined;
-  }
-  if (remaining.length === 1) {
-    return remaining[0];
-  }
+export function choosePlace(queryText: string, places: Place[]): PlaceChoice {
+  const exactMatches: Place[] = [];
+  const partialMatches: Place[] = [];
 
-  let bestScore = -1;
-  const scored = remaining.map((place) => {
-    const score = scorePlace(queryText, place);
-    if (score > bestScore) {
-      bestScore = score;
+  for (const place of places) {
+    if (!regionMatches(queryText, place)) {
+      continue;
     }
-    return { place, score };
-  });
-  const tied = scored
-    .filter((entry) => entry.score === bestScore)
-    .map((entry) => entry.place);
-  if (tied.length === 1) {
-    return tied[0];
+    const match = nameMatch(queryText, place);
+    if (match === "exact") {
+      exactMatches.push(place);
+    } else if (match === "partial") {
+      partialMatches.push(place);
+    }
   }
 
-  if (proximity) {
-    return nearestTiedPlace(tied, proximity);
+  const distinctExact = collapseDuplicates(exactMatches);
+  if (distinctExact.length === 1) {
+    return { status: "resolved", place: distinctExact[0]! };
   }
-  if (tiedAreDistant(tied)) {
-    return undefined;
+  if (distinctExact.length > 1) {
+    return distinctClarification(
+      "Which place did you mean?",
+      distinctExact,
+    );
   }
-  return tied[0];
+
+  const partialLabels = uniquePlaceLabels(partialMatches);
+  if (partialMatches.length > 0 && !partialLabels) {
+    return clarification("Please provide a more specific place name or address.", [
+      GENERIC_PLACE_OPTION,
+    ]);
+  }
+  return clarification(
+    "Please confirm the place or type a clearer name.",
+    [...(partialLabels ?? []), GENERIC_PLACE_OPTION],
+  );
 }
 
 export function normalizePlaceText(value: string): string {
-  const stripped = value
-    .toLowerCase()
+  const stripped = preserveNumericSeparators(value)
     .replace(/['’]/g, "")
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/(^|[^\d])-+|-+(?=[^\d]|$)/g, "$1 ")
     .replace(/\s+/g, " ")
     .trim();
   return tokens(stripped)
@@ -58,15 +72,55 @@ export function normalizePlaceText(value: string): string {
     .join(" ");
 }
 
-function filterByQualifiers(queryText: string, places: Place[]): Place[] {
-  let remaining = places;
+function normalizeStreetAddressText(value: string): string {
+  const stripped = preserveNumericSeparators(value)
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/(^|[^\d])-+|-+(?=[^\d]|$)/g, "$1 ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const parts = tokens(stripped);
+  return parts
+    .map((token, index) => {
+      const isSuffix = index === parts.length - 1 && parts.length > 1;
+      if (token === "st") {
+        return isSuffix ? "street" : "saint";
+      }
+      if (isSuffix && STREET_SUFFIXES[token]) {
+        return STREET_SUFFIXES[token];
+      }
+      return token;
+    })
+    .join(" ");
+}
+
+function nameMatch(queryText: string, place: Place): NameMatch {
+  const phrase = placePhrase(queryText);
+  if (usesStreetIdentity(phrase, place)) {
+    return normalizeStreetAddressText(place.name) ===
+      normalizeStreetAddressText(phrase)
+      ? "exact"
+      : "none";
+  }
+
+  const normalizedPhrase = normalizePlaceText(phrase);
+  const normalizedName = normalizePlaceText(place.name);
+  if (normalizedName === normalizedPhrase) {
+    return "exact";
+  }
+  if (hasPhrase(normalizedName, normalizedPhrase)) {
+    return "partial";
+  }
+  return "none";
+}
+
+function regionMatches(queryText: string, place: Place): boolean {
   for (const qualifier of requiredQualifiers(queryText)) {
-    remaining = filterByQualifier(remaining, qualifier);
-    if (remaining.length === 0) {
-      return remaining;
+    if (!qualifierMatches(place, qualifier)) {
+      return false;
     }
   }
-  return remaining;
+  return true;
 }
 
 function requiredQualifiers(queryText: string): string[] {
@@ -87,17 +141,13 @@ function requiredQualifiers(queryText: string): string[] {
   return required;
 }
 
-function filterByQualifier(places: Place[], qualifier: string): Place[] {
+function qualifierMatches(place: Place, qualifier: string): boolean {
   if (TWO_LETTER_QUALIFIER.test(qualifier)) {
-    const regionMatches = places.filter((place) =>
-      regionCodeMatches(place, qualifier),
+    return (
+      regionCodeMatches(place, qualifier) || countryCodeMatches(place, qualifier)
     );
-    if (regionMatches.length > 0) {
-      return regionMatches;
-    }
-    return places.filter((place) => countryCodeMatches(place, qualifier));
   }
-  return places.filter((place) => contextNameMatches(place, qualifier));
+  return contextNameMatches(place, qualifier);
 }
 
 function regionCodeMatches(place: Place, qualifier: string): boolean {
@@ -119,70 +169,168 @@ function countryCodeMatches(place: Place, qualifier: string): boolean {
 }
 
 function contextNameMatches(place: Place, qualifier: string): boolean {
+  if (
+    equalsNormalized(place.placeName, qualifier) ||
+    equalsNormalized(place.localityName, qualifier)
+  ) {
+    return true;
+  }
   return [
     place.regionName,
+    place.regionCode,
+    place.regionCodeFull,
     place.countryName,
-    place.placeName,
-    place.localityName,
+    place.countryCode,
     place.neighborhoodName,
-  ].some(
-    (value) =>
-      value !== undefined && hasPhrase(normalizePlaceText(value), qualifier),
+    place.districtName,
+  ].some((value) => equalsNormalized(value, qualifier));
+}
+
+function equalsNormalized(value: string | undefined, qualifier: string): boolean {
+  return value !== undefined && normalizePlaceText(value) === qualifier;
+}
+
+function collapseDuplicates(places: Place[]): Place[] {
+  const distinct: Place[] = [];
+  for (const place of places) {
+    if (distinct.some((kept) => sameResult(kept, place))) {
+      continue;
+    }
+    distinct.push(place);
+  }
+  return distinct;
+}
+
+function sameResult(left: Place, right: Place): boolean {
+  const leftId = featureId(left);
+  const rightId = featureId(right);
+  if (leftId && rightId) {
+    return leftId === rightId;
+  }
+  if (leftId || rightId) {
+    return false;
+  }
+  return (
+    identityName(left) === identityName(right) &&
+    left.featureType === right.featureType &&
+    left.longitude === right.longitude &&
+    left.latitude === right.latitude
   );
 }
 
-function scorePlace(queryText: string, place: Place): number {
-  const haystackTokens = new Set(tokens(placeHaystack(place)));
-  const queryTokens = new Set(tokens(normalizePlaceText(queryText)));
-  let score = 0;
-  for (const token of queryTokens) {
-    if (haystackTokens.has(token)) {
-      score += 1;
-    }
-  }
+function featureId(place: Place): string | undefined {
+  const id = place.mapboxId?.trim();
+  return id ? id : undefined;
+}
 
-  const firstSegment = queryText.includes(",")
+function identityName(place: Place): string {
+  if (isStreetOrAddress(place) || looksLikeStreetAddress(place.name)) {
+    return normalizeStreetAddressText(place.name);
+  }
+  return normalizePlaceText(place.name);
+}
+
+function displayLabel(place: Place, includeAddress = false): string {
+  const parts = [place.name];
+  pushDistinct(parts, place.neighborhoodName);
+  pushDistinct(parts, place.localityName);
+  pushDistinct(parts, place.placeName);
+  if (place.regionName) {
+    pushDistinct(parts, place.regionName);
+  } else {
+    pushDistinct(parts, place.countryName);
+  }
+  if (includeAddress) {
+    pushDistinct(parts, place.fullAddress);
+  }
+  return parts.join(", ");
+}
+
+function pushDistinct(parts: string[], value: string | undefined): void {
+  if (!value) {
+    return;
+  }
+  const normalized = normalizePlaceText(value);
+  if (normalized === "" || parts.some((part) => normalizePlaceText(part) === normalized)) {
+    return;
+  }
+  parts.push(value);
+}
+
+function distinctClarification(question: string, places: Place[]): PlaceChoice {
+  const labels = uniquePlaceLabels(places);
+  if (!labels) {
+    return clarification("Please provide a more specific place name or address.", [
+      GENERIC_PLACE_OPTION,
+    ]);
+  }
+  return clarification(question, labels);
+}
+
+function uniquePlaceLabels(places: Place[]): string[] | undefined {
+  const base = places.map((place) => displayLabel(place));
+  if (allUnique(base)) {
+    return base;
+  }
+  const withAddress = places.map((place) => displayLabel(place, true));
+  if (allUnique(withAddress)) {
+    return withAddress;
+  }
+  return undefined;
+}
+
+function allUnique(values: string[]): boolean {
+  return new Set(values.map((value) => value.trim())).size === values.length;
+}
+
+function clarification(question: string, options: string[]): PlaceChoice {
+  const uniqueOptions = uniqueNonEmpty(options);
+  return {
+    status: "clarification",
+    question,
+    options:
+      uniqueOptions.length > 0 ? uniqueOptions : [GENERIC_PLACE_OPTION],
+  };
+}
+
+function uniqueNonEmpty(values: string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const value of values) {
+    const trimmed = value.trim();
+    if (trimmed === "" || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    unique.push(trimmed);
+  }
+  return unique;
+}
+
+function placePhrase(queryText: string): string {
+  return queryText.includes(",")
     ? (queryText.split(",")[0] ?? queryText)
     : queryText;
-  if (normalizePlaceText(place.name) === normalizePlaceText(firstSegment)) {
-    score += 2;
-  }
-  return score;
 }
 
-function nearestTiedPlace(tied: Place[], proximity: Coordinates): Place {
-  let nearestDistance = Number.POSITIVE_INFINITY;
-  for (const place of tied) {
-    const distance = distanceKm(proximity, place);
-    if (distance < nearestDistance) {
-      nearestDistance = distance;
-    }
-  }
-  const close = tied.filter(
-    (place) => distanceKm(proximity, place) <= nearestDistance + TIE_DISTANCE_KM,
+function preserveNumericSeparators(value: string): string {
+  return value.toLowerCase().replace(/(\d)\s*[-–—/]\s*(\d)/g, "$1-$2");
+}
+
+function usesStreetIdentity(phrase: string, place: Place): boolean {
+  return (
+    isStreetOrAddress(place) ||
+    looksLikeStreetAddress(phrase) ||
+    looksLikeStreetAddress(place.name)
   );
-  return close[0] ?? tied[0]!;
 }
 
-function tiedAreDistant(tied: Place[]): boolean {
-  for (let i = 0; i < tied.length; i += 1) {
-    for (let j = i + 1; j < tied.length; j += 1) {
-      const left = tied[i];
-      const right = tied[j];
-      if (left && right && distanceKm(left, right) > DISTANT_TIE_KM) {
-        return true;
-      }
-    }
-  }
-  return false;
+function looksLikeStreetAddress(value: string): boolean {
+  return /^\s*\d/.test(value);
 }
 
-function placeHaystack(place: Place): string {
-  const name = normalizePlaceText(place.name);
-  if (!place.fullAddress) {
-    return name;
-  }
-  return `${name} ${normalizePlaceText(place.fullAddress)}`;
+function isStreetOrAddress(place: Place): boolean {
+  return place.featureType === "street" || place.featureType === "address";
 }
 
 function tokens(value: string): string[] {
@@ -194,19 +342,4 @@ function hasPhrase(haystack: string, phrase: string): boolean {
     return false;
   }
   return ` ${haystack} `.includes(` ${phrase} `);
-}
-
-function distanceKm(from: Coordinates, to: Coordinates): number {
-  const fromLat = toRadians(from.latitude);
-  const toLat = toRadians(to.latitude);
-  const deltaLat = toRadians(to.latitude - from.latitude);
-  const deltaLon = toRadians(to.longitude - from.longitude);
-  const haversine =
-    Math.sin(deltaLat / 2) ** 2 +
-    Math.cos(fromLat) * Math.cos(toLat) * Math.sin(deltaLon / 2) ** 2;
-  return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(haversine)));
-}
-
-function toRadians(degrees: number): number {
-  return (degrees * Math.PI) / 180;
 }

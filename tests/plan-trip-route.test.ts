@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MapboxAdapter, Place, Route } from "../server/src/maps/index.ts";
+import {
+  MapboxAdapterError,
+  type MapboxAdapter,
+  type Place,
+  type Route,
+} from "../server/src/maps/index.ts";
 import type { ModelAdapter } from "../server/src/models/index.ts";
 import type { createApp as CreateApp } from "../server/src/app.ts";
 import {
@@ -16,6 +21,7 @@ const downtown: Place = {
   name: "Downtown",
   longitude: -52.71,
   latitude: 47.56,
+  featureType: "neighborhood",
 };
 
 const signalHill: Place = {
@@ -72,6 +78,23 @@ const downtownStJohnsNl: Place = {
   longitude: -52.7126,
   latitude: 47.5615,
   fullAddress: "St. John's, Newfoundland and Labrador, Canada",
+  featureType: "place",
+  ...newfoundlandContext,
+};
+
+const downtownNeighborhoodNl: Place = {
+  name: "Downtown",
+  longitude: -52.712,
+  latitude: 47.561,
+  featureType: "neighborhood",
+  ...newfoundlandContext,
+};
+
+const downtownNamedCityNl: Place = {
+  name: "Downtown St. John's",
+  longitude: -52.711,
+  latitude: 47.562,
+  featureType: "neighborhood",
   ...newfoundlandContext,
 };
 
@@ -92,6 +115,7 @@ const signalHillNl: Place = {
   longitude: -52.6814,
   latitude: 47.5707,
   fullAddress: "Signal Hill, St. John's, Newfoundland and Labrador, Canada",
+  featureType: "poi",
   ...newfoundlandContext,
 };
 
@@ -108,10 +132,80 @@ const signalHillCa: Place = {
 };
 
 const downtownStJohnsMi: Place = {
-  name: "Saint Johns Home Drive Northeast",
+  name: "Downtown",
   longitude: -84.55,
   latitude: 43.0,
-  fullAddress: "Saint Johns Home Drive Northeast, Michigan, United States",
+  featureType: "neighborhood",
+  regionName: "Michigan",
+  regionCode: "MI",
+  regionCodeFull: "US-MI",
+  countryName: "United States",
+  countryCode: "US",
+  placeName: "St. Johns",
+};
+
+const manuelsRiverPoi: Place = {
+  name: "Manuels River",
+  longitude: -52.948,
+  latitude: 47.527,
+  featureType: "poi",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "Conception Bay South",
+};
+
+const manuelsRiverLinearPark: Place = {
+  name: "Manuels River Linear Park",
+  longitude: -52.946,
+  latitude: 47.521,
+  featureType: "poi",
+  regionName: "Newfoundland and Labrador",
+  regionCode: "NL",
+  regionCodeFull: "CA-NL",
+  countryName: "Canada",
+  countryCode: "CA",
+  placeName: "Conception Bay South",
+};
+
+const riversideAvenue: Place = {
+  name: "Riverside Avenue",
+  longitude: -66.06,
+  latitude: 45.96,
+  featureType: "street",
+  regionName: "New Brunswick",
+  countryName: "Canada",
+  countryCode: "CA",
+};
+
+const saintJohnsStreet: Place = {
+  name: "Saint Johns Street",
+  longitude: -52.7,
+  latitude: 47.55,
+  featureType: "street",
+  ...newfoundlandContext,
+};
+
+const stJohnsAirport: Place = {
+  name: "St. John's Airport",
+  longitude: -52.7519,
+  latitude: 47.6186,
+  featureType: "poi",
+  ...newfoundlandContext,
+};
+
+const manuelsRiverRoute: Route = {
+  distanceMeters: 21000,
+  durationSeconds: 1500,
+  geometry: [
+    { longitude: manuelsRiverPoi.longitude, latitude: manuelsRiverPoi.latitude },
+    {
+      longitude: downtownNamedCityNl.longitude,
+      latitude: downtownNamedCityNl.latitude,
+    },
+  ],
 };
 
 function geocodeFirstArgs(adapter: MapboxAdapter): string[] {
@@ -1089,24 +1183,16 @@ describe("POST /api/trips/plan", () => {
       ],
     });
     modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
-    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(
-      async (query, _proximity, country) => {
-        const key = query.trim().toLowerCase();
-        if (key === "downtown st. john's, nl" && !country) {
-          return [saintJohnsPlaceNy];
-        }
-        if (key === "st. john's, nl") {
-          return [downtownStJohnsNl];
-        }
-        if (key === "downtown st. john's, nl" && country === "CA") {
-          return [downtownStJohnsNl];
-        }
-        if (key.includes("signal hill")) {
-          return [signalHillCa, signalHillNl];
-        }
-        return [];
-      },
-    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "downtown st. john's, nl") {
+        return [saintJohnsPlaceNy, downtownNamedCityNl];
+      }
+      if (key.includes("signal hill")) {
+        return [signalHillCa, signalHillNl];
+      }
+      return [];
+    });
     const sessionId = await createSession();
 
     const response = await fetch(`${baseUrl}/api/trips/plan`, {
@@ -1139,26 +1225,23 @@ describe("POST /api/trips/plan", () => {
       geocodeFirstArgs(mapboxAdapter).filter(
         (query) => query === "downtown st. john's, nl",
       ),
-    ).toHaveLength(2);
-    expect(geocodeFirstArgs(mapboxAdapter)).toContain("st. john's, nl");
-    const retryCall = vi
+    ).toHaveLength(1);
+    expect(geocodeFirstArgs(mapboxAdapter)).not.toContain("st. john's, nl");
+    const laterSignalHill = vi
       .mocked(mapboxAdapter.geocodePlace)
-      .mock.calls.find(
-        (call) =>
-          String(call[0]).trim().toLowerCase() === "downtown st. john's, nl" &&
-          call[2] === "CA",
+      .mock.calls.find((call) =>
+        String(call[0]).trim().toLowerCase().includes("signal hill"),
       );
-    expect(retryCall?.[1]).toEqual({
-      longitude: downtownStJohnsNl.longitude,
-      latitude: downtownStJohnsNl.latitude,
+    expect(laterSignalHill?.[1]).toEqual({
+      longitude: downtownNamedCityNl.longitude,
+      latitude: downtownNamedCityNl.latitude,
     });
-    expect(retryCall?.[2]).toBe("CA");
     for (const call of vi.mocked(mapboxAdapter.geocodePlace).mock.calls) {
-      expect(call.includes(undefined)).toBe(false);
+      expect(call).toHaveLength(call[1] === undefined ? 1 : 2);
     }
   });
 
-  it("does not choose Signal Hill for a downtown origin and uses the named city after retry", async () => {
+  it("does not choose Signal Hill for a downtown origin and uses the exact downtown name", async () => {
     const livePlan = parseTripPlan({
       objective: "fastest",
       origin: { queryText: "downtown St. John's, NL", category: null },
@@ -1190,24 +1273,16 @@ describe("POST /api/trips/plan", () => {
       ],
     });
     modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
-    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(
-      async (query, _proximity, country) => {
-        const key = query.trim().toLowerCase();
-        if (key === "downtown st. john's, nl" && !country) {
-          return [signalHillNl];
-        }
-        if (key === "st. john's, nl") {
-          return [downtownStJohnsNl];
-        }
-        if (key === "downtown st. john's, nl" && country === "CA") {
-          return [signalHillNl, downtownStJohnsNl];
-        }
-        if (key.includes("signal hill")) {
-          return [signalHillNl];
-        }
-        return [];
-      },
-    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "downtown st. john's, nl") {
+        return [signalHillNl, downtownNamedCityNl];
+      }
+      if (key.includes("signal hill")) {
+        return [signalHillNl];
+      }
+      return [];
+    });
     const sessionId = await createSession();
 
     const response = await fetch(`${baseUrl}/api/trips/plan`, {
@@ -1228,13 +1303,13 @@ describe("POST /api/trips/plan", () => {
     };
 
     expect(response.status).toBe(200);
-    expect(body.origin.name).toBe("St. John's");
-    expect(body.origin.longitude).toBe(downtownStJohnsNl.longitude);
-    expect(body.origin.latitude).toBe(downtownStJohnsNl.latitude);
+    expect(body.origin.name).toBe("Downtown St. John's");
+    expect(body.origin.longitude).toBe(downtownNamedCityNl.longitude);
+    expect(body.origin.latitude).toBe(downtownNamedCityNl.latitude);
     expect(body.destination.name).toBe("Signal Hill");
   });
 
-  it("returns 502 when a downtown retry still yields only Signal Hill", async () => {
+  it("returns clarification when a downtown lookup yields only Signal Hill", async () => {
     const livePlan = parseTripPlan({
       objective: "fastest",
       origin: { queryText: "downtown St. John's, NL", category: null },
@@ -1271,9 +1346,6 @@ describe("POST /api/trips/plan", () => {
       if (key.includes("downtown") || key.includes("signal hill")) {
         return [signalHillNl];
       }
-      if (key === "st. john's, nl") {
-        return [downtownStJohnsNl];
-      }
       return [];
     });
     const sessionId = await createSession();
@@ -1292,11 +1364,19 @@ describe("POST /api/trips/plan", () => {
     });
     const body: unknown = await response.json();
 
-    expect(response.status).toBe(502);
-    expect(body).toEqual({ error: "Plan request failed" });
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      status: "clarification",
+      clarification: {
+        question: expect.any(String),
+        options: expect.any(Array),
+      },
+    });
+    expect(body).not.toHaveProperty("tripId");
+    expect(JSON.stringify(body)).not.toMatch(/latitude|longitude/i);
   });
 
-  it("returns 502 for unqualified distant Signal Hill or downtown St. Johns candidates", async () => {
+  it("returns clarification for unqualified distant Signal Hill or downtown St. Johns candidates", async () => {
     const unqualifiedPlan = parseTripPlan({
       objective: "fastest",
       origin: { queryText: "downtown St. Johns", category: null },
@@ -1343,8 +1423,396 @@ describe("POST /api/trips/plan", () => {
     });
     const body: unknown = await response.json();
 
-    expect(response.status).toBe(502);
-    expect(body).toEqual({ error: "Plan request failed" });
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      status: "clarification",
+      clarification: {
+        question: expect.any(String),
+        options: expect.any(Array),
+      },
+    });
+    expect(body).not.toHaveProperty("tripId");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+  });
+
+  it("returns clarification when the live Manuels River qualifier is only a compound-region component", async () => {
+    const livePlan = parseTripPlan({
+      objective: "fastest",
+      origin: {
+        queryText: "Manuels River, Conception Bay South, Newfoundland",
+        category: null,
+      },
+      destination: { queryText: "downtown St. John's", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: {
+            queryText: "Manuels River, Conception Bay South, Newfoundland",
+          },
+        },
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "downtown St. John's" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "Manuels River, Conception Bay South, Newfoundland",
+              "downtown St. John's",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "manuels river, conception bay south, newfoundland") {
+        return [riversideAvenue, manuelsRiverPoi];
+      }
+      if (key === "downtown st. john's") {
+        return [saintJohnsStreet, stJohnsAirport, downtownNamedCityNl];
+      }
+      return [];
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "i want to go from manuels river to downtown st johns. manuels river is in conception bay south in newfoundland.",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(body).not.toHaveProperty("tripId");
+    expect(JSON.stringify(body)).not.toMatch(/Riverside Avenue|Saint Johns Street/);
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("resolves the Manuels River request when the full compound region name matches", async () => {
+    const livePlan = parseTripPlan({
+      objective: "fastest",
+      origin: {
+        queryText:
+          "Manuels River, Conception Bay South, Newfoundland and Labrador",
+        category: null,
+      },
+      destination: { queryText: "downtown St. John's", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: {
+            queryText:
+              "Manuels River, Conception Bay South, Newfoundland and Labrador",
+          },
+        },
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "downtown St. John's" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "Manuels River, Conception Bay South, Newfoundland and Labrador",
+              "downtown St. John's",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (
+        key ===
+        "manuels river, conception bay south, newfoundland and labrador"
+      ) {
+        return [riversideAvenue, manuelsRiverPoi];
+      }
+      if (key === "downtown st. john's") {
+        return [saintJohnsStreet, stJohnsAirport, downtownNamedCityNl];
+      }
+      return [];
+    });
+    vi.mocked(mapboxAdapter.computeRoute).mockImplementation(
+      async () => manuelsRiverRoute,
+    );
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "i want to go from manuels river to downtown st johns. manuels river is in conception bay south in newfoundland and labrador.",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as {
+      origin: { name: string; queryText: string };
+      destination: { name: string; queryText: string };
+      tripId: string;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.origin.queryText).toBe(
+      "Manuels River, Conception Bay South, Newfoundland and Labrador",
+    );
+    expect(body.origin.name).toBe(manuelsRiverPoi.name);
+    expect(body.origin.name).not.toBe("Riverside Avenue");
+    expect(body.destination.queryText).toBe("downtown St. John's");
+    expect(body.destination.name).toBe("Downtown St. John's");
+    expect(body.destination.name).not.toBe("Saint Johns Street");
+    expect(body.destination.name).not.toBe("St. John's Airport");
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledOnce();
+    expect(
+      geocodeFirstArgs(mapboxAdapter).filter(
+        (query) =>
+          query ===
+          "manuels river, conception bay south, newfoundland and labrador",
+      ),
+    ).toHaveLength(1);
+    expect(
+      geocodeFirstArgs(mapboxAdapter).filter(
+        (query) => query === "downtown st. john's",
+      ),
+    ).toHaveLength(1);
+    expect(vi.mocked(mapboxAdapter.geocodePlace).mock.calls[0]).toEqual([
+      "Manuels River, Conception Bay South, Newfoundland and Labrador",
+    ]);
+    expect(
+      vi.mocked(mapboxAdapter.geocodePlace).mock.calls.find(
+        (call) => String(call[0]).trim().toLowerCase() === "downtown st. john's",
+      )?.[1],
+    ).toEqual({
+      longitude: manuelsRiverPoi.longitude,
+      latitude: manuelsRiverPoi.latitude,
+    });
+
+    const trip = await prisma.trip.findUniqueOrThrow({
+      where: { id: body.tripId },
+      include: { stops: { orderBy: { position: "asc" } } },
+    });
+    expect(trip.stops.map((stop) => stop.queryText)).toEqual([
+      "Manuels River, Conception Bay South, Newfoundland and Labrador",
+      "downtown St. John's",
+    ]);
+    expect(JSON.stringify(trip)).not.toMatch(
+      /Riverside Avenue|Saint Johns Street/,
+    );
+  });
+
+  it("returns clarification when Search Box has no matching named place", async () => {
+    const livePlan = parseTripPlan({
+      objective: "fastest",
+      origin: {
+        queryText: "Manuels River, Conception Bay South, Newfoundland",
+        category: null,
+      },
+      destination: { queryText: "downtown St. John's", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: {
+            queryText: "Manuels River, Conception Bay South, Newfoundland",
+          },
+        },
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "downtown St. John's" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "Manuels River, Conception Bay South, Newfoundland",
+              "downtown St. John's",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      riversideAvenue,
+      saintJohnsStreet,
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "i want to go from manuels river to downtown st johns. manuels river is in conception bay south in newfoundland.",
+        locationOn: false,
+      }),
+    });
+    const body: unknown = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      status: "clarification",
+      clarification: {
+        question: expect.any(String),
+        options: expect.any(Array),
+      },
+    });
+    expect(body).not.toHaveProperty("tripId");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification for a partial-only live Manuels River lookup", async () => {
+    const livePlan = parseTripPlan({
+      objective: "fastest",
+      origin: {
+        queryText: "Manuels River, Conception Bay South, Newfoundland",
+        category: null,
+      },
+      destination: { queryText: "downtown St. John's", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: {
+            queryText: "Manuels River, Conception Bay South, Newfoundland",
+          },
+        },
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "downtown St. John's" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "Manuels River, Conception Bay South, Newfoundland",
+              "downtown St. John's",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(livePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "manuels river, conception bay south, newfoundland") {
+        return [riversideAvenue, manuelsRiverLinearPark];
+      }
+      if (key === "downtown st. john's") {
+        return [downtownNamedCityNl];
+      }
+      return [];
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "i want to go from manuels river to downtown st johns. manuels river is in conception bay south in newfoundland.",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(JSON.stringify(body)).not.toContain("Riverside Avenue");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("resolves a location-off plan from an abbreviated starting address", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    const dockStreet: Place = {
+      name: "12 Dock Street",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "address",
+      regionName: "Newfoundland and Labrador",
+      regionCode: "NL",
+      regionCodeFull: "CA-NL",
+      countryName: "Canada",
+      countryCode: "CA",
+      placeName: "St. John's",
+    };
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "12 dock st, st. john's, nl") return [dockStreet];
+      if (key === "downtown") return [downtown];
+      if (key === "signal hill") return [signalHill];
+      if (key === "harbourview hotel") {
+        return [
+          {
+            name: "Harbourview Hotel",
+            longitude: -52.7081,
+            latitude: 47.5615,
+          },
+        ];
+      }
+      return [];
+    });
+    vi.mocked(mapboxAdapter.computeRoute).mockClear();
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel.",
+        startingAddress: "12 Dock St, St. John's, NL",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+    expect(vi.mocked(mapboxAdapter.geocodePlace).mock.calls[0]).toEqual([
+      "12 Dock St, St. John's, NL",
+    ]);
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledOnce();
   });
 
   it("keeps the final computeRoute call on resolvedPlaces without re-geocoding", async () => {
@@ -1372,6 +1840,870 @@ describe("POST /api/trips/plan", () => {
     expect(geocodeFirstArgs(mapboxAdapter)).not.toContain(
       "a grocery store near harbourview hotel",
     );
+  });
+
+  it("returns clarification for an ambiguous starting address and does not continue", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(completePlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      if (query.trim().toLowerCase() === "signal hill") {
+        return [signalHillCa, signalHillNl];
+      }
+      return [downtown];
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from downtown to Signal Hill",
+        startingAddress: "Signal Hill",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(body).not.toHaveProperty("tripId");
+    expect(geocodeFirstArgs(mapboxAdapter)).toEqual(["signal hill"]);
+    expect(mapboxAdapter.searchNearbyPlaces).not.toHaveBeenCalled();
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification for an ambiguous origin seed and does not continue", async () => {
+    const originPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "Signal Hill", category: "landmark" },
+      destination: { queryText: "downtown", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Signal Hill" } },
+        { name: "geocodePlace", arguments: { queryText: "downtown" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["Signal Hill", "downtown"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(originPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      if (query.trim().toLowerCase() === "signal hill") {
+        return [signalHillCa, signalHillNl];
+      }
+      return [downtown];
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from Signal Hill to downtown",
+        locationOn: false,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(geocodeFirstArgs(mapboxAdapter)).toEqual(["signal hill"]);
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification for an ambiguous named destination and does not save a draft", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(currentLocationPlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      if (query.trim().toLowerCase() === "signal hill") {
+        return [signalHillCa, signalHillNl];
+      }
+      return [];
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification for an ambiguous nearby-search anchor without searching or routing", async () => {
+    const nearbyPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "downtown", category: null },
+      stops: [
+        {
+          queryText: "a grocery store near Signal Hill",
+          category: "grocery",
+          plannedDurationMin: null,
+          kind: "waypoint",
+        },
+      ],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "downtown" } },
+        {
+          name: "searchNearbyPlaces",
+          arguments: {
+            queryText: "a grocery store",
+            nearQueryText: "Signal Hill",
+          },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: [
+              "current location",
+              "a grocery store near Signal Hill",
+              "downtown",
+            ],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(nearbyPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "downtown") return [downtown];
+      if (key === "signal hill") return [signalHillCa, signalHillNl];
+      return [];
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from current location to downtown and stop at a grocery store near Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(body).not.toHaveProperty("error");
+    expect(mapboxAdapter.searchNearbyPlaces).not.toHaveBeenCalled();
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification for a ranged address that only matches a concatenated house number", async () => {
+    const addressPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "12-14 Main St", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "12-14 Main St" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["current location", "12-14 Main St"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(addressPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "1214 Main Street",
+        longitude: -52.7,
+        latitude: 47.56,
+        featureType: "address",
+        ...newfoundlandContext,
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to 12-14 Main St",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification for 2-123 Main St when only 2123 Main Street is returned", async () => {
+    const addressPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "2-123 Main St", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "2-123 Main St" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["current location", "2-123 Main St"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(addressPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "2123 Main Street",
+        longitude: -52.7,
+        latitude: 47.56,
+        featureType: "address",
+        ...newfoundlandContext,
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to 2-123 Main St",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when Central Cafe, Portland, Maine only matches South Portland", async () => {
+    const geoPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: {
+        queryText: "Central Cafe, Portland, Maine",
+        category: null,
+      },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Central Cafe, Portland, Maine" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "Central Cafe, Portland, Maine"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(geoPlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Central Cafe",
+        longitude: -70.29,
+        latitude: 43.64,
+        featureType: "poi",
+        regionName: "Maine",
+        regionCode: "ME",
+        regionCodeFull: "US-ME",
+        countryName: "United States",
+        countryCode: "US",
+        placeName: "South Portland",
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from current location to Central Cafe, Portland, Maine",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when Central Cafe, York only matches New York", async () => {
+    const geoPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Central Cafe, York", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Central Cafe, York" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "Central Cafe, York"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(geoPlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Central Cafe",
+        longitude: -73.99,
+        latitude: 40.71,
+        featureType: "poi",
+        regionName: "New York",
+        regionCode: "NY",
+        regionCodeFull: "US-NY",
+        countryName: "United States",
+        countryCode: "US",
+        placeName: "New York",
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Central Cafe, York",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("reuses one Signal Hill lookup when nearby search resolves the anchor before geocode", async () => {
+    const firstHit: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+    };
+    const secondHit: Place = {
+      name: "Signal Hill",
+      longitude: -52.7,
+      latitude: 47.58,
+    };
+    let signalHillLookups = 0;
+    const nearbyFirstPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Signal Hill", category: "landmark" },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "searchNearbyPlaces",
+          arguments: {
+            queryText: "museum",
+            nearQueryText: "Signal Hill",
+          },
+        },
+        { name: "geocodePlace", arguments: { queryText: "Signal Hill" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["current location", "Signal Hill"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(nearbyFirstPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      if (query.trim().toLowerCase() === "signal hill") {
+        signalHillLookups += 1;
+        return signalHillLookups === 1 ? [firstHit] : [secondHit];
+      }
+      return [];
+    });
+    vi.mocked(mapboxAdapter.computeRoute).mockClear();
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(signalHillLookups).toBe(1);
+    expect(mapboxAdapter.searchNearbyPlaces).toHaveBeenCalledWith({
+      query: "museum",
+      longitude: firstHit.longitude,
+      latitude: firstHit.latitude,
+    });
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledWith([
+      { longitude: gpsFix.longitude, latitude: gpsFix.latitude },
+      { longitude: firstHit.longitude, latitude: firstHit.latitude },
+    ]);
+  });
+
+  it("reuses one Signal Hill lookup when geocode resolves before nearby search", async () => {
+    const firstHit: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+    };
+    const secondHit: Place = {
+      name: "Signal Hill",
+      longitude: -52.7,
+      latitude: 47.58,
+    };
+    let signalHillLookups = 0;
+    const geocodeFirstPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Signal Hill", category: "landmark" },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Signal Hill" } },
+        {
+          name: "searchNearbyPlaces",
+          arguments: {
+            queryText: "museum",
+            nearQueryText: "Signal Hill",
+          },
+        },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["current location", "Signal Hill"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(geocodeFirstPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      if (query.trim().toLowerCase() === "signal hill") {
+        signalHillLookups += 1;
+        return signalHillLookups === 1 ? [firstHit] : [secondHit];
+      }
+      return [];
+    });
+    vi.mocked(mapboxAdapter.computeRoute).mockClear();
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(signalHillLookups).toBe(1);
+    expect(mapboxAdapter.searchNearbyPlaces).toHaveBeenCalledWith({
+      query: "museum",
+      longitude: firstHit.longitude,
+      latitude: firstHit.latitude,
+    });
+    expect(mapboxAdapter.computeRoute).toHaveBeenCalledWith([
+      { longitude: gpsFix.longitude, latitude: gpsFix.latitude },
+      { longitude: firstHit.longitude, latitude: firstHit.latitude },
+    ]);
+  });
+
+  it("returns meaningful clarification for distinct same-name businesses in the same city", async () => {
+    const cafePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Central Cafe", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Central Cafe" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["current location", "Central Cafe"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(cafePlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Central Cafe",
+        longitude: -52.708,
+        latitude: 47.568,
+        featureType: "poi",
+        neighborhoodName: "Downtown",
+        fullAddress:
+          "12 Water Street, St. John's, Newfoundland and Labrador, Canada",
+        mapboxId: "poi.central-cafe-water",
+        ...newfoundlandContext,
+      },
+      {
+        name: "Central Cafe",
+        longitude: -52.71,
+        latitude: 47.567,
+        featureType: "poi",
+        neighborhoodName: "Georgestown",
+        fullAddress:
+          "40 Duckworth Street, St. John's, Newfoundland and Labrador, Canada",
+        mapboxId: "poi.central-cafe-duckworth",
+        ...newfoundlandContext,
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Central Cafe",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as {
+      status?: string;
+      clarification?: { question?: string; options?: string[] };
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(body.clarification?.options).toHaveLength(2);
+    expect(
+      body.clarification?.options?.some((option) => option.includes("Downtown")),
+    ).toBe(true);
+    expect(
+      body.clarification?.options?.some((option) =>
+        option.includes("Georgestown"),
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(body)).not.toMatch(
+      /latitude|longitude|poi\.central-cafe|mapbox/i,
+    );
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when a poi or untyped 1214 Main Street is the only hit for 12-14 Main Street", async () => {
+    const addressPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "12-14 Main Street", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "12-14 Main Street" } },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "12-14 Main Street"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(addressPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "1214 Main Street",
+        longitude: -52.7,
+        latitude: 47.56,
+        featureType: "poi",
+        ...newfoundlandContext,
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to 12-14 Main Street",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when 2/123 Main Street only matches 2123 Main Street", async () => {
+    const addressPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "2/123 Main Street", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "2/123 Main Street" } },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "2/123 Main Street"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(addressPlan),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "2123 Main Street",
+        longitude: -52.7,
+        latitude: 47.56,
+        ...newfoundlandContext,
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to 2/123 Main Street",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when a compound-region component is the only geographic qualifier", async () => {
+    const geoPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Signal Hill, Labrador", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Signal Hill, Labrador" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "Signal Hill, Labrador"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(geoPlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      signalHillNl,
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill, Labrador",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns clarification when Central Cafe, New only matches a New York business", async () => {
+    const geoPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Central Cafe, New", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        {
+          name: "geocodePlace",
+          arguments: { queryText: "Central Cafe, New" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "Central Cafe, New"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () => JSON.stringify(geoPlan));
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Central Cafe",
+        longitude: -73.99,
+        latitude: 40.71,
+        featureType: "poi",
+        regionName: "New York",
+        regionCode: "NY",
+        regionCodeFull: "US-NY",
+        countryName: "United States",
+        countryCode: "US",
+        placeName: "New York",
+      },
+    ]);
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Central Cafe, New",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+  });
+
+  it("returns 502 when Mapbox times out", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(currentLocationPlan()),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => {
+      throw new MapboxAdapterError("timeout", "Mapbox request timed out");
+    });
+    const sessionId = await createSession();
+
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body: unknown = await response.json();
+
+    expect(response.status).toBe(502);
+    expect(body).toEqual({ error: "Plan request failed" });
   });
 
   it("rejects location on without a GPS fix", async () => {

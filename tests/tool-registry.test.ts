@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   MapboxAdapterError,
+  PlaceClarificationError,
   type MapboxAdapter,
   type Place,
   type Route,
@@ -73,10 +74,11 @@ const saintJohnsPlaceNy: Place = {
   countryCode: "US",
 };
 
-const stJohnsNl: Place = {
-  name: "St. John's",
-  longitude: -52.7126,
-  latitude: 47.5615,
+const downtownNamedCityNl: Place = {
+  name: "Downtown St. John's",
+  longitude: -52.711,
+  latitude: 47.562,
+  featureType: "neighborhood",
   regionName: "Newfoundland and Labrador",
   regionCode: "NL",
   countryName: "Canada",
@@ -296,7 +298,7 @@ describe("tool registry", () => {
     expect(adapter.computeRoute).not.toHaveBeenCalled();
   });
 
-  it("fails a geocode miss without calling nearby search or directions", async () => {
+  it("asks for clarification on a named lookup miss without calling nearby search or directions", async () => {
     const adapter = createMockAdapter({
       geocodePlace: vi.fn(async () => []),
     });
@@ -307,12 +309,12 @@ describe("tool registry", () => {
         queryText: "grocery",
         nearQueryText: "Nowhereville",
       }),
-    ).rejects.toMatchObject({ code: "place_not_found" });
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
     await expect(
       registry.run("computeRoute", {
         queryTexts: ["Nowhereville", "Signal Hill"],
       }),
-    ).rejects.toMatchObject({ code: "place_not_found" });
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
 
     expect(adapter.searchNearbyPlaces).not.toHaveBeenCalled();
     expect(adapter.computeRoute).not.toHaveBeenCalled();
@@ -433,10 +435,7 @@ describe("tool registry", () => {
     const adapter = createMockAdapter();
     const registry = createToolRegistry(adapter);
     const placeCache = {
-      "harbourview hotel": {
-        longitude: harbourview.longitude,
-        latitude: harbourview.latitude,
-      },
+      "harbourview hotel": harbourview,
     };
 
     await expect(
@@ -455,13 +454,12 @@ describe("tool registry", () => {
     });
   });
 
-  it("geocodes a placeCache miss with proximity, candidate choice, and cache write", async () => {
+  it("clarifies a placeCache miss with two same-name landmarks and does not search nearby", async () => {
     const adapter = createMockAdapter({
       geocodePlace: vi.fn(async () => [signalHillCa, signalHillNl]),
     });
     const registry = createToolRegistry(adapter);
-    const placeCache: Record<string, { longitude: number; latitude: number }> =
-      {};
+    const placeCache: Record<string, Place> = {};
 
     await expect(
       registry.run(
@@ -469,13 +467,31 @@ describe("tool registry", () => {
         { queryText: "grocery", nearQueryText: "Signal Hill" },
         { proximity: gpsFix, placeCache },
       ),
-    ).resolves.toEqual([grocery]);
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
 
     expect(adapter.geocodePlace).toHaveBeenCalledWith("Signal Hill", gpsFix);
-    expect(placeCache["signal hill"]).toEqual({
-      longitude: signalHillNl.longitude,
-      latitude: signalHillNl.latitude,
+    expect(placeCache["signal hill"]).toBeUndefined();
+    expect(adapter.searchNearbyPlaces).not.toHaveBeenCalled();
+  });
+
+  it("resolves a unique exact nearby anchor and still takes the first nearby hit", async () => {
+    const nearby = [grocery, harbourview];
+    const adapter = createMockAdapter({
+      geocodePlace: vi.fn(async () => [signalHillNl]),
+      searchNearbyPlaces: vi.fn(async () => nearby),
     });
+    const registry = createToolRegistry(adapter);
+    const placeCache: Record<string, Place> = {};
+
+    await expect(
+      registry.run(
+        "searchNearbyPlaces",
+        { queryText: "grocery", nearQueryText: "Signal Hill" },
+        { proximity: gpsFix, placeCache },
+      ),
+    ).resolves.toBe(nearby);
+
+    expect(placeCache["signal hill"]).toEqual(signalHillNl);
     expect(adapter.searchNearbyPlaces).toHaveBeenCalledWith({
       query: "grocery",
       longitude: signalHillNl.longitude,
@@ -483,7 +499,7 @@ describe("tool registry", () => {
     });
   });
 
-  it("uses candidate choice for computeRoute fallback when resolvedPlaces is unset", async () => {
+  it("clarifies computeRoute fallback when two same-name landmarks remain", async () => {
     const adapter = createMockAdapter({
       geocodePlace: vi.fn(async (query: string) => {
         if (query === "Harbourview Hotel") {
@@ -500,38 +516,9 @@ describe("tool registry", () => {
         { queryTexts: ["Harbourview Hotel", "Signal Hill"] },
         { proximity: gpsFix },
       ),
-    ).resolves.toBe(route);
+    ).rejects.toBeInstanceOf(PlaceClarificationError);
 
-    expect(adapter.computeRoute).toHaveBeenCalledWith([
-      {
-        longitude: harbourview.longitude,
-        latitude: harbourview.latitude,
-      },
-      { longitude: signalHillNl.longitude, latitude: signalHillNl.latitude },
-    ]);
-  });
-
-  it("uses candidate choice for nearQueryText and still takes the first nearby hit", async () => {
-    const nearby = [grocery, harbourview];
-    const adapter = createMockAdapter({
-      geocodePlace: vi.fn(async () => [signalHillCa, signalHillNl]),
-      searchNearbyPlaces: vi.fn(async () => nearby),
-    });
-    const registry = createToolRegistry(adapter);
-
-    await expect(
-      registry.run(
-        "searchNearbyPlaces",
-        { queryText: "grocery", nearQueryText: "Signal Hill" },
-        { proximity: gpsFix },
-      ),
-    ).resolves.toBe(nearby);
-
-    expect(adapter.searchNearbyPlaces).toHaveBeenCalledWith({
-      query: "grocery",
-      longitude: signalHillNl.longitude,
-      latitude: signalHillNl.latitude,
-    });
+    expect(adapter.computeRoute).not.toHaveBeenCalled();
   });
 
   it("throws place_not_found when resolvedPlaces is set and a query is missing", async () => {
@@ -550,10 +537,7 @@ describe("tool registry", () => {
             },
           },
           placeCache: {
-            "signal hill": {
-              longitude: signalHill.longitude,
-              latitude: signalHill.latitude,
-            },
+            "signal hill": signalHill,
           },
         },
       ),
@@ -563,25 +547,18 @@ describe("tool registry", () => {
     expect(adapter.computeRoute).not.toHaveBeenCalled();
   });
 
-  it("retries a downtown coordinate fallback with locality country and caches the original query", async () => {
+  it("resolves a downtown coordinate fallback from one named lookup and caches the original query", async () => {
     const adapter = createMockAdapter({
-      geocodePlace: vi.fn(async (query: string, _proximity, country) => {
+      geocodePlace: vi.fn(async (query: string) => {
         const key = query.trim().toLowerCase();
-        if (key === "downtown st. john's, nl" && !country) {
-          return [saintJohnsPlaceNy];
-        }
-        if (key === "st. john's, nl") {
-          return [stJohnsNl];
-        }
-        if (key === "downtown st. john's, nl" && country === "CA") {
-          return [stJohnsNl];
+        if (key === "downtown st. john's, nl") {
+          return [saintJohnsPlaceNy, downtownNamedCityNl];
         }
         return [signalHillNl];
       }),
     });
     const registry = createToolRegistry(adapter);
-    const placeCache: Record<string, { longitude: number; latitude: number }> =
-      {};
+    const placeCache: Record<string, Place> = {};
 
     await expect(
       registry.run(
@@ -593,14 +570,15 @@ describe("tool registry", () => {
       ),
     ).resolves.toBe(route);
 
-    expect(placeCache["downtown st. john's, nl"]).toEqual({
-      longitude: stJohnsNl.longitude,
-      latitude: stJohnsNl.latitude,
-    });
-    expect(adapter.geocodePlace).toHaveBeenCalledWith(
+    expect(placeCache["downtown st. john's, nl"]).toEqual(downtownNamedCityNl);
+    expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      1,
       "downtown St. John's, NL",
-      { longitude: stJohnsNl.longitude, latitude: stJohnsNl.latitude },
-      "CA",
+    );
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      2,
+      "Signal Hill, St. John's, NL",
     );
 
     vi.mocked(adapter.geocodePlace).mockClear();

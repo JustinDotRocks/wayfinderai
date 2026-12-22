@@ -54,10 +54,17 @@ describe("Mapbox adapter", () => {
       },
     ]);
     expect(fetchFn).toHaveBeenCalledOnce();
-    const requested = String(fetchFn.mock.calls[0]?.[0]);
-    expect(requested).toContain("/search/geocode/v6/forward");
-    expect(requested).toContain("limit=5");
-    expect(requested).not.toContain("proximity=");
+    const requested = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(requested.pathname).toBe("/search/searchbox/v1/forward");
+    expect(requested.searchParams.get("q")).toBe("Signal Hill");
+    expect(requested.searchParams.get("limit")).toBe("5");
+    expect(requested.searchParams.get("auto_complete")).toBe("false");
+    expect(requested.searchParams.get("types")).toBeNull();
+    expect(requested.searchParams.get("country")).toBeNull();
+    expect(requested.searchParams.get("near")).toBe("Signal Hill");
+    expect(requested.searchParams.get("proximity")).toBeNull();
+    expect(requested.href).not.toContain("proximity=ip");
+    expect(requested.href).not.toContain("/search/geocode/v6/forward");
   });
 
   it("sends proximity on a mocked geocode when a local point is provided", async () => {
@@ -92,10 +99,13 @@ describe("Mapbox adapter", () => {
       },
     ]);
 
-    const requested = String(fetchFn.mock.calls[0]?.[0]);
-    expect(requested).toContain("/search/geocode/v6/forward");
-    expect(requested).toContain("limit=5");
-    expect(requested).toContain("proximity=-52.7126%2C47.5615");
+    const requested = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(requested.pathname).toBe("/search/searchbox/v1/forward");
+    expect(requested.searchParams.get("limit")).toBe("5");
+    expect(requested.searchParams.get("auto_complete")).toBe("false");
+    expect(requested.searchParams.get("proximity")).toBe("-52.7126,47.5615");
+    expect(requested.searchParams.get("near")).toBeNull();
+    expect(requested.searchParams.get("country")).toBeNull();
   });
 
   it("maps Mapbox context fields from geocode", async () => {
@@ -108,6 +118,7 @@ describe("Mapbox adapter", () => {
             geometry: { type: "Point", coordinates: [-52.7126, 47.5615] },
             properties: {
               name: "Signal Hill",
+              mapbox_id: "poi.signal-hill",
               full_address: "Signal Hill, Newfoundland and Labrador, Canada",
               feature_type: "poi",
               context: {
@@ -117,9 +128,10 @@ describe("Mapbox adapter", () => {
                   region_code_full: "CA-NL",
                 },
                 country: { name: "Canada", country_code: "CA" },
-                place: { name: "St. John's" },
-                locality: { name: "St. John's" },
+                place: { id: "place.st-johns", name: "St. John's" },
+                locality: { id: "locality.st-johns", name: "St. John's" },
                 neighborhood: { name: "Battery" },
+                district: { name: "St. John's" },
               },
             },
           },
@@ -134,6 +146,7 @@ describe("Mapbox adapter", () => {
         name: "Signal Hill",
         longitude: -52.7126,
         latitude: 47.5615,
+        mapboxId: "poi.signal-hill",
         fullAddress: "Signal Hill, Newfoundland and Labrador, Canada",
         featureType: "poi",
         regionName: "Newfoundland and Labrador",
@@ -144,26 +157,34 @@ describe("Mapbox adapter", () => {
         placeName: "St. John's",
         localityName: "St. John's",
         neighborhoodName: "Battery",
+        districtName: "St. John's",
       },
     ]);
   });
 
-  it("sends country on a mocked geocode retry and keeps limit=5", async () => {
+  it("sends qualified near after the first comma when no trip point exists", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse({ type: "FeatureCollection", features: [] }),
     );
     const adapter = createAdapter(fetchFn);
 
     await adapter.geocodePlace(
-      "downtown St. John's, NL",
-      { longitude: -52.7126, latitude: 47.5615 },
-      "CA",
+      "Manuels River, Conception Bay South, Newfoundland",
     );
 
-    const requested = String(fetchFn.mock.calls[0]?.[0]);
-    expect(requested).toContain("limit=5");
-    expect(requested).toContain("country=CA");
-    expect(requested).toContain("proximity=-52.7126%2C47.5615");
+    const requested = new URL(String(fetchFn.mock.calls[0]?.[0]));
+    expect(requested.pathname).toBe("/search/searchbox/v1/forward");
+    expect(requested.searchParams.get("q")).toBe(
+      "Manuels River, Conception Bay South, Newfoundland",
+    );
+    expect(requested.searchParams.get("near")).toBe(
+      "Conception Bay South, Newfoundland",
+    );
+    expect(requested.searchParams.get("near")).not.toBe("Manuels River");
+    expect(requested.searchParams.get("proximity")).toBeNull();
+    expect(requested.href).not.toContain("proximity=ip");
+    expect(requested.searchParams.get("country")).toBeNull();
+    expect(requested.searchParams.get("types")).toBeNull();
   });
 
   it("maps a mocked nearby search success to Place[]", async () => {
