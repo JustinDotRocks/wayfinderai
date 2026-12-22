@@ -435,10 +435,7 @@ describe("tool registry", () => {
     const adapter = createMockAdapter();
     const registry = createToolRegistry(adapter);
     const placeCache = {
-      "harbourview hotel": {
-        longitude: harbourview.longitude,
-        latitude: harbourview.latitude,
-      },
+      "harbourview hotel": harbourview,
     };
 
     await expect(
@@ -462,8 +459,7 @@ describe("tool registry", () => {
       geocodePlace: vi.fn(async () => [signalHillCa, signalHillNl]),
     });
     const registry = createToolRegistry(adapter);
-    const placeCache: Record<string, { longitude: number; latitude: number }> =
-      {};
+    const placeCache: Record<string, Place> = {};
 
     await expect(
       registry.run(
@@ -485,8 +481,7 @@ describe("tool registry", () => {
       searchNearbyPlaces: vi.fn(async () => nearby),
     });
     const registry = createToolRegistry(adapter);
-    const placeCache: Record<string, { longitude: number; latitude: number }> =
-      {};
+    const placeCache: Record<string, Place> = {};
 
     await expect(
       registry.run(
@@ -496,10 +491,7 @@ describe("tool registry", () => {
       ),
     ).resolves.toBe(nearby);
 
-    expect(placeCache["signal hill"]).toEqual({
-      longitude: signalHillNl.longitude,
-      latitude: signalHillNl.latitude,
-    });
+    expect(placeCache["signal hill"]).toEqual(signalHillNl);
     expect(adapter.searchNearbyPlaces).toHaveBeenCalledWith({
       query: "grocery",
       longitude: signalHillNl.longitude,
@@ -545,10 +537,7 @@ describe("tool registry", () => {
             },
           },
           placeCache: {
-            "signal hill": {
-              longitude: signalHill.longitude,
-              latitude: signalHill.latitude,
-            },
+            "signal hill": signalHill,
           },
         },
       ),
@@ -569,8 +558,7 @@ describe("tool registry", () => {
       }),
     });
     const registry = createToolRegistry(adapter);
-    const placeCache: Record<string, { longitude: number; latitude: number }> =
-      {};
+    const placeCache: Record<string, Place> = {};
 
     await expect(
       registry.run(
@@ -582,10 +570,7 @@ describe("tool registry", () => {
       ),
     ).resolves.toBe(route);
 
-    expect(placeCache["downtown st. john's, nl"]).toEqual({
-      longitude: downtownNamedCityNl.longitude,
-      latitude: downtownNamedCityNl.latitude,
-    });
+    expect(placeCache["downtown st. john's, nl"]).toEqual(downtownNamedCityNl);
     expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
     expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
       1,

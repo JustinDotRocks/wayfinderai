@@ -53,8 +53,7 @@ export async function resolvePlan(
   startingAddress?: string,
 ): Promise<PlanResolution> {
   const registry = createToolRegistry(adapter);
-  const placeCache: Record<string, Coordinates> = {};
-  const geocoded = new Map<string, Place>();
+  const placeCache: Record<string, Place> = {};
   const nearby: NearbyHit[] = [];
   let proposedRoute = false;
   let proximity = currentLocation;
@@ -66,11 +65,7 @@ export async function resolvePlan(
   });
 
   const rememberPlace = (queryText: string, place: Place) => {
-    geocoded.set(normalize(queryText), place);
-    placeCache[normalize(queryText)] = {
-      longitude: place.longitude,
-      latitude: place.latitude,
-    };
+    placeCache[normalize(queryText)] = place;
   };
 
   if (!currentLocation) {
@@ -113,7 +108,7 @@ export async function resolvePlan(
     executedToolCalls.push(call);
 
     if (call.name === "geocodePlace") {
-      const cached = geocoded.get(normalize(call.arguments.queryText));
+      const cached = lookupCachedPlace(call.arguments.queryText, placeCache);
       if (cached) {
         continue;
       }
@@ -155,14 +150,14 @@ export async function resolvePlan(
 
   const origin = resolveNamedPlace(
     plan.origin.queryText,
-    geocoded,
+    placeCache,
     nearby,
     currentLocation,
     false,
   );
   const destination = resolveNamedPlace(
     plan.destination.queryText,
-    geocoded,
+    placeCache,
     nearby,
     currentLocation,
     false,
@@ -170,7 +165,7 @@ export async function resolvePlan(
   const stops = plan.stops.map((stop) => ({
     ...resolveNamedPlace(
       stop.queryText,
-      geocoded,
+      placeCache,
       nearby,
       currentLocation,
       true,
@@ -245,7 +240,7 @@ function toPlanClarification(
 
 function resolveNamedPlace(
   queryText: string,
-  geocoded: Map<string, Place>,
+  placeCache: Record<string, Place>,
   nearby: NearbyHit[],
   currentLocation: Coordinates | undefined,
   preferNearby: boolean,
@@ -259,7 +254,7 @@ function resolveNamedPlace(
     };
   }
 
-  const place = lookupPlace(queryText, geocoded, nearby, preferNearby);
+  const place = lookupPlace(queryText, placeCache, nearby, preferNearby);
   if (!place) throw unresolvedPlace();
   return {
     queryText,
@@ -271,7 +266,7 @@ function resolveNamedPlace(
 
 function lookupPlace(
   queryText: string,
-  geocoded: Map<string, Place>,
+  placeCache: Record<string, Place>,
   nearby: NearbyHit[],
   preferNearby: boolean,
 ): Place | undefined {
@@ -280,11 +275,24 @@ function lookupPlace(
     return undefined;
   }
 
-  const geocodedPlace = geocoded.get(normalize(queryText));
+  const cachedPlace = lookupCachedPlace(queryText, placeCache);
   if (preferNearby) {
-    return nearbyMatch ?? geocodedPlace;
+    return nearbyMatch ?? cachedPlace;
   }
-  return geocodedPlace ?? nearbyMatch;
+  return cachedPlace ?? nearbyMatch;
+}
+
+function lookupCachedPlace(
+  queryText: string,
+  placeCache: Record<string, Place>,
+): Place | undefined {
+  const key = normalize(queryText);
+  for (const [query, place] of Object.entries(placeCache)) {
+    if (normalize(query) === key) {
+      return place;
+    }
+  }
+  return undefined;
 }
 
 function matchNearbyPlace(

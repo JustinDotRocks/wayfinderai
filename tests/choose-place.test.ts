@@ -559,4 +559,129 @@ describe("choosePlace", () => {
     const withoutId: Place = { ...signalHillNl };
     clarificationOf(choosePlace("Signal Hill", [withId, withoutId]));
   });
+
+  it("does not treat 12-14 Main St as 1214 Main Street", () => {
+    const concatenated: Place = {
+      name: "1214 Main Street",
+      longitude: -52.7,
+      latitude: 47.56,
+      featureType: "address",
+      ...newfoundlandContext,
+    };
+    clarificationOf(choosePlace("12-14 Main St", [concatenated]));
+  });
+
+  it("does not treat 2-123 Main St as 2123 Main Street", () => {
+    const concatenated: Place = {
+      name: "2123 Main Street",
+      longitude: -52.7,
+      latitude: 47.56,
+      featureType: "address",
+      ...newfoundlandContext,
+    };
+    clarificationOf(choosePlace("2-123 Main St", [concatenated]));
+  });
+
+  it("still matches a ranged house number after street suffix folding", () => {
+    const ranged: Place = {
+      name: "12-14 Main Street",
+      longitude: -52.7,
+      latitude: 47.56,
+      featureType: "address",
+      ...newfoundlandContext,
+    };
+    expect(resolvedPlace(choosePlace("12-14 Main St", [ranged]))).toEqual(ranged);
+  });
+
+  it("does not accept South Portland for Central Cafe, Portland, Maine", () => {
+    const southPortland: Place = {
+      name: "Central Cafe",
+      longitude: -70.29,
+      latitude: 43.64,
+      featureType: "poi",
+      regionName: "Maine",
+      regionCode: "ME",
+      regionCodeFull: "US-ME",
+      countryName: "United States",
+      countryCode: "US",
+      placeName: "South Portland",
+    };
+    clarificationOf(
+      choosePlace("Central Cafe, Portland, Maine", [southPortland]),
+    );
+  });
+
+  it("does not accept New York for Central Cafe, York", () => {
+    const newYorkCafe: Place = {
+      name: "Central Cafe",
+      longitude: -73.99,
+      latitude: 40.71,
+      featureType: "poi",
+      regionName: "New York",
+      regionCode: "NY",
+      regionCodeFull: "US-NY",
+      countryName: "United States",
+      countryCode: "US",
+      placeName: "New York",
+    };
+    clarificationOf(choosePlace("Central Cafe, York", [newYorkCafe]));
+  });
+
+  it("still matches Newfoundland to Newfoundland and Labrador", () => {
+    expect(
+      resolvedPlace(choosePlace("Signal Hill, Newfoundland", [signalHillNl])),
+    ).toEqual(signalHillNl);
+  });
+
+  it("distinguishes same-name businesses in the same city with neighborhood or address", () => {
+    const waterStreet: Place = {
+      name: "Central Cafe",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "poi",
+      neighborhoodName: "Downtown",
+      fullAddress: "12 Water Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-water",
+      ...newfoundlandContext,
+    };
+    const duckworth: Place = {
+      name: "Central Cafe",
+      longitude: -52.71,
+      latitude: 47.567,
+      featureType: "poi",
+      neighborhoodName: "Georgestown",
+      fullAddress: "40 Duckworth Street, St. John's, Newfoundland and Labrador, Canada",
+      mapboxId: "poi.central-cafe-duckworth",
+      ...newfoundlandContext,
+    };
+    const result = clarificationOf(choosePlace("Central Cafe", [waterStreet, duckworth]));
+    expect(result.options).toHaveLength(2);
+    expect(result.options.some((option) => option.includes("Downtown"))).toBe(true);
+    expect(result.options.some((option) => option.includes("Georgestown"))).toBe(
+      true,
+    );
+    expect(JSON.stringify(result)).not.toMatch(/poi\.central-cafe|mapbox/i);
+  });
+
+  it("asks for more specific information when same-name results cannot be distinguished", () => {
+    const left: Place = {
+      name: "Central Cafe",
+      longitude: -52.708,
+      latitude: 47.568,
+      featureType: "poi",
+      mapboxId: "poi.one",
+      ...newfoundlandContext,
+    };
+    const right: Place = {
+      name: "Central Cafe",
+      longitude: -52.71,
+      latitude: 47.567,
+      featureType: "poi",
+      mapboxId: "poi.two",
+      ...newfoundlandContext,
+    };
+    const result = clarificationOf(choosePlace("Central Cafe", [left, right]));
+    expect(result.question.toLowerCase()).toContain("specific");
+    expect(result.options).toEqual(["I will type the place name"]);
+  });
 });

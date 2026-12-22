@@ -42,15 +42,21 @@ export function choosePlace(queryText: string, places: Place[]): PlaceChoice {
     return { status: "resolved", place: distinctExact[0]! };
   }
   if (distinctExact.length > 1) {
-    return clarification(
+    return distinctClarification(
       "Which place did you mean?",
-      distinctExact.map(displayLabel),
+      distinctExact,
     );
   }
 
+  const partialLabels = uniquePlaceLabels(partialMatches);
+  if (partialMatches.length > 0 && !partialLabels) {
+    return clarification("Please provide a more specific place name or address.", [
+      GENERIC_PLACE_OPTION,
+    ]);
+  }
   return clarification(
     "Please confirm the place or type a clearer name.",
-    [...partialMatches.map(displayLabel), GENERIC_PLACE_OPTION],
+    [...(partialLabels ?? []), GENERIC_PLACE_OPTION],
   );
 }
 
@@ -70,7 +76,9 @@ function normalizeStreetAddressText(value: string): string {
   const stripped = value
     .toLowerCase()
     .replace(/['’]/g, "")
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/(\d)\s*[-–—/]\s*(\d)/g, "$1-$2")
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/(^|[^\d])-+|-+(?=[^\d]|$)/g, "$1 ")
     .replace(/\s+/g, " ")
     .trim();
   const parts = tokens(stripped);
@@ -163,20 +171,35 @@ function countryCodeMatches(place: Place, qualifier: string): boolean {
 }
 
 function contextNameMatches(place: Place, qualifier: string): boolean {
+  if (
+    equalsNormalized(place.placeName, qualifier) ||
+    equalsNormalized(place.localityName, qualifier)
+  ) {
+    return true;
+  }
+  if (regionNameMatches(place.regionName, qualifier)) {
+    return true;
+  }
   return [
-    place.regionName,
-    place.regionCode,
-    place.regionCodeFull,
     place.countryName,
-    place.countryCode,
-    place.placeName,
-    place.localityName,
     place.neighborhoodName,
     place.districtName,
-  ].some(
-    (value) =>
-      value !== undefined && hasPhrase(normalizePlaceText(value), qualifier),
-  );
+  ].some((value) => equalsNormalized(value, qualifier));
+}
+
+function equalsNormalized(value: string | undefined, qualifier: string): boolean {
+  return value !== undefined && normalizePlaceText(value) === qualifier;
+}
+
+function regionNameMatches(
+  regionName: string | undefined,
+  qualifier: string,
+): boolean {
+  if (!regionName) {
+    return false;
+  }
+  const normalized = normalizePlaceText(regionName);
+  return normalized === qualifier || normalized.startsWith(`${qualifier} `);
 }
 
 function collapseDuplicates(places: Place[]): Place[] {
@@ -219,21 +242,56 @@ function identityName(place: Place): string {
   return normalizePlaceText(place.name);
 }
 
-function displayLabel(place: Place): string {
+function displayLabel(place: Place, includeAddress = false): string {
   const parts = [place.name];
-  const locality = place.placeName ?? place.localityName;
-  if (
-    locality &&
-    normalizePlaceText(locality) !== normalizePlaceText(place.name)
-  ) {
-    parts.push(locality);
-  }
+  pushDistinct(parts, place.neighborhoodName);
+  pushDistinct(parts, place.placeName ?? place.localityName);
   if (place.regionName) {
-    parts.push(place.regionName);
-  } else if (place.countryName) {
-    parts.push(place.countryName);
+    pushDistinct(parts, place.regionName);
+  } else {
+    pushDistinct(parts, place.countryName);
+  }
+  if (includeAddress) {
+    pushDistinct(parts, place.fullAddress);
   }
   return parts.join(", ");
+}
+
+function pushDistinct(parts: string[], value: string | undefined): void {
+  if (!value) {
+    return;
+  }
+  const normalized = normalizePlaceText(value);
+  if (normalized === "" || parts.some((part) => normalizePlaceText(part) === normalized)) {
+    return;
+  }
+  parts.push(value);
+}
+
+function distinctClarification(question: string, places: Place[]): PlaceChoice {
+  const labels = uniquePlaceLabels(places);
+  if (!labels) {
+    return clarification("Please provide a more specific place name or address.", [
+      GENERIC_PLACE_OPTION,
+    ]);
+  }
+  return clarification(question, labels);
+}
+
+function uniquePlaceLabels(places: Place[]): string[] | undefined {
+  const base = places.map((place) => displayLabel(place));
+  if (allUnique(base)) {
+    return base;
+  }
+  const withAddress = places.map((place) => displayLabel(place, true));
+  if (allUnique(withAddress)) {
+    return withAddress;
+  }
+  return undefined;
+}
+
+function allUnique(values: string[]): boolean {
+  return new Set(values.map((value) => value.trim())).size === values.length;
 }
 
 function clarification(question: string, options: string[]): PlaceChoice {
