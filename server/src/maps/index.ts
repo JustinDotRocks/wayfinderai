@@ -4,6 +4,7 @@ export {
   areaFromPlace,
   createReverseLookupSession,
   DISPLAY_REVERSE_BUDGET,
+  isAdministrativeFeature,
   isCurrentLocationQuery,
   isQualifiedQuery,
   municipalityName,

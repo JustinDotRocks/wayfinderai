@@ -35,11 +35,13 @@ export async function lookupNamedPlace(
     ...(context?.activeArea ? { activeArea: context.activeArea } : {}),
   };
   const qualified = isQualifiedQuery(queryText);
-  const places = qualified
-    ? await adapter.geocodePlace(queryText)
-    : proximity
-      ? await adapter.geocodePlace(queryText, proximity)
-      : await adapter.geocodePlace(queryText);
+  const places =
+    context?.existingPlaces ??
+    (qualified
+      ? await adapter.geocodePlace(queryText)
+      : proximity
+        ? await adapter.geocodePlace(queryText, proximity)
+        : await adapter.geocodePlace(queryText));
 
   const verifiedPlaces: Place[] = [];
   const exactCandidates: Place[] = [];

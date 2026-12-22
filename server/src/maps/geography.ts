@@ -43,6 +43,7 @@ export type ReverseLookupSession = {
 export type NamedLookupContext = {
   reverse: ReverseLookupSession;
   activeArea?: GeographicArea;
+  existingPlaces?: Place[];
 };
 
 export type ResolvedPlanningArea = {

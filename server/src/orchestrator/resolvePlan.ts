@@ -1,10 +1,13 @@
 import {
   areaFromPlace,
   createReverseLookupSession,
+  isAdministrativeFeature,
   isCurrentLocationQuery,
   isQualifiedQuery,
   lookupNamedPlace,
   MapboxAdapterError,
+  municipalityName,
+  namesMunicipality,
   PLAN_REVERSE_BUDGET,
   PlaceClarificationError,
   verifyPlaceGeography,
@@ -59,6 +62,7 @@ type NearbyHit = {
 type GeographicState = {
   reverse: ReverseLookupSession;
   gpsArea?: GeographicArea;
+  gpsLookupDone: boolean;
   gpsRequired: boolean;
   manualArea?: GeographicArea;
   manualPoint?: Coordinates;
@@ -83,6 +87,7 @@ export async function resolvePlan(
 
   const state: GeographicState = {
     reverse: createReverseLookupSession(adapter, PLAN_REVERSE_BUDGET),
+    gpsLookupDone: false,
     gpsRequired: false,
     ...(planningArea
       ? { manualArea: planningArea.area, manualPoint: planningArea.coordinates }
@@ -97,34 +102,42 @@ export async function resolvePlan(
     (call) => call.name === "computeRoute",
   );
 
-  try {
-    state.gpsRequired = gpsGeographyNeeded(
-      plan,
+  const lookupContext = (
+    queryText: string,
+    originLookup: boolean,
+    existingPlaces?: Place[],
+    includeGpsArea = true,
+  ): NamedLookupContext => ({
+    reverse: state.reverse,
+    ...(existingPlaces ? { existingPlaces } : {}),
+    ...activeAreaFor(
+      queryText,
+      originLookup,
+      state,
       currentLocation,
-      startingAddress,
-      planningArea,
-    );
-    if (state.gpsRequired && currentLocation) {
-      const gpsLookup = await state.reverse.lookup(currentLocation);
-      if (gpsLookup.status === "exhausted" || gpsLookup.area === null) {
-        state.gpsArea = gpsLookup.status === "ok" ? gpsLookup.area ?? undefined : undefined;
-      } else {
-        state.gpsArea = gpsLookup.area;
+      includeGpsArea,
+    ),
+  });
+
+  const ensureGpsGeography = async (): Promise<void> => {
+    if (
+      !currentLocation ||
+      planningArea ||
+      startingAddress ||
+      state.gpsLookupDone
+    ) {
+      return;
+    }
+    state.gpsLookupDone = true;
+    state.gpsRequired = true;
+    const gpsLookup = await state.reverse.lookup(currentLocation);
+    if (gpsLookup.status === "ok" && gpsLookup.area) {
+      state.gpsArea = gpsLookup.area;
+      if (isCurrentLocationQuery(plan.origin.queryText)) {
+        state.originArea = gpsLookup.area;
       }
     }
-  } catch (error) {
-    if (error instanceof MapboxAdapterError && state.gpsRequired) {
-      throw error;
-    }
-    if (state.gpsRequired) {
-      throw error;
-    }
-  }
-
-  const lookupContext = (queryText: string, originLookup: boolean): NamedLookupContext => ({
-    reverse: state.reverse,
-    ...activeAreaFor(queryText, originLookup, state, currentLocation),
-  });
+  };
 
     const proximityFor = (
     queryText: string,
@@ -171,12 +184,39 @@ export async function resolvePlan(
     if (cached) {
       return cached;
     }
-    const namedLookup = await lookupNamedPlace(
-      adapter,
+    const proximity = proximityFor(queryText, originLookup);
+    const places = await fetchNamedPlaces(adapter, queryText, proximity);
+    const needsGps = gpsContextNeeded(
       queryText,
-      proximityFor(queryText, originLookup),
-      lookupContext(queryText, originLookup),
+      originLookup,
+      state,
+      currentLocation,
     );
+    let namedLookup: PlaceChoice;
+    if (needsGps && state.gpsLookupDone) {
+      namedLookup = await lookupNamedPlace(
+        adapter,
+        queryText,
+        proximity,
+        lookupContext(queryText, originLookup, places, true),
+      );
+    } else {
+      namedLookup = await lookupNamedPlace(
+        adapter,
+        queryText,
+        proximity,
+        lookupContext(queryText, originLookup, places, false),
+      );
+      if (needsGps && !decidedWithoutGps(queryText, namedLookup)) {
+        await ensureGpsGeography();
+        namedLookup = await lookupNamedPlace(
+          adapter,
+          queryText,
+          proximity,
+          lookupContext(queryText, originLookup, places, true),
+        );
+      }
+    }
     if (namedLookup.status === "clarification") {
       return toPlanClarification(namedLookup);
     }
@@ -264,6 +304,28 @@ export async function resolvePlan(
       }
 
       executedToolCalls.push(call);
+      if (
+        !isCurrentLocationQuery(call.arguments.nearQueryText) &&
+        !lookupCachedPlace(call.arguments.nearQueryText, placeCache)
+      ) {
+        const anchorLookup = await resolveNamed(
+          call.arguments.nearQueryText,
+          false,
+        );
+        if (isClarification(anchorLookup)) {
+          return anchorLookup;
+        }
+      }
+      if (
+        gpsContextNeeded(
+          call.arguments.nearQueryText,
+          false,
+          state,
+          currentLocation,
+        )
+      ) {
+        await ensureGpsGeography();
+      }
       const context: ToolContext = {
         placeCache,
         reverse: state.reverse,
@@ -364,53 +426,56 @@ export async function resolvePlan(
   };
 }
 
-function gpsGeographyNeeded(
-  plan: TripPlan,
+function gpsContextNeeded(
+  queryText: string,
+  originLookup: boolean,
+  state: GeographicState,
   currentLocation: Coordinates | undefined,
-  startingAddress: string | undefined,
-  planningArea: ResolvedPlanningArea | undefined,
 ): boolean {
   if (!currentLocation) {
     return false;
   }
-  if (planningArea) {
+  if (state.manualArea || state.startingAddressArea) {
     return false;
   }
-  if (startingAddress) {
+  if (isQualifiedQuery(queryText) || isCurrentLocationQuery(queryText)) {
     return false;
   }
-
-  const queries = [
-    plan.origin.queryText,
-    plan.destination.queryText,
-    ...plan.stops.map((stop) => stop.queryText),
-    ...plan.proposedToolCalls.flatMap((call) => {
-      if (call.name === "geocodePlace") {
-        return [call.arguments.queryText];
-      }
-      if (call.name === "searchNearbyPlaces") {
-        return [call.arguments.queryText, call.arguments.nearQueryText];
-      }
-      return [];
-    }),
-  ];
-
-  const unqualified = queries.filter(
-    (query) =>
-      !isCurrentLocationQuery(query) && !isQualifiedQuery(query),
-  );
-  if (unqualified.length === 0) {
-    return false;
-  }
-  if (
-    !isCurrentLocationQuery(plan.origin.queryText) &&
-    unqualified.every(
-      (query) => normalize(query) === normalize(plan.origin.queryText),
-    )
-  ) {
+  if (originLookup) {
     return true;
   }
+  if (state.originArea && state.originArea !== state.gpsArea) {
+    return false;
+  }
   return true;
+}
+
+function decidedWithoutGps(queryText: string, lookup: PlaceChoice): boolean {
+  if (lookup.status !== "resolved") {
+    return false;
+  }
+  const municipality = municipalityName(lookup.place);
+  if (!municipality) {
+    return false;
+  }
+  return (
+    isAdministrativeFeature(lookup.place) ||
+    namesMunicipality(queryText, municipality, [lookup.place])
+  );
+}
+
+async function fetchNamedPlaces(
+  adapter: MapboxAdapter,
+  queryText: string,
+  proximity: Coordinates | undefined,
+): Promise<Place[]> {
+  if (isQualifiedQuery(queryText)) {
+    return adapter.geocodePlace(queryText);
+  }
+  if (proximity) {
+    return adapter.geocodePlace(queryText, proximity);
+  }
+  return adapter.geocodePlace(queryText);
 }
 
 function activeAreaFor(
@@ -418,6 +483,7 @@ function activeAreaFor(
   originLookup: boolean,
   state: GeographicState,
   currentLocation: Coordinates | undefined,
+  includeGpsArea = true,
 ): { activeArea?: GeographicArea } {
   if (isQualifiedQuery(queryText)) {
     return {};
@@ -426,7 +492,7 @@ function activeAreaFor(
     if (state.manualArea) {
       return { activeArea: state.manualArea };
     }
-    if (state.gpsArea) {
+    if (includeGpsArea && state.gpsArea) {
       return { activeArea: state.gpsArea };
     }
     return {};
@@ -434,13 +500,16 @@ function activeAreaFor(
   if (state.startingAddressArea) {
     return { activeArea: state.startingAddressArea };
   }
-  if (state.originArea) {
+  if (
+    state.originArea &&
+    (includeGpsArea || state.originArea !== state.gpsArea)
+  ) {
     return { activeArea: state.originArea };
   }
   if (state.manualArea) {
     return { activeArea: state.manualArea };
   }
-  if (state.gpsArea) {
+  if (includeGpsArea && state.gpsArea) {
     return { activeArea: state.gpsArea };
   }
   if (currentLocation && state.gpsRequired && !state.gpsArea) {
