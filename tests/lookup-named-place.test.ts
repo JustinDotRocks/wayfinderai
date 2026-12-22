@@ -372,3 +372,300 @@ describe("lookupNamedPlace", () => {
     expect(adapter.reverseGeocode).toHaveBeenCalledOnce();
   });
 });
+
+const coastContext = {
+  regionName: "Coast Region",
+  countryName: "Exampleland",
+  countryCode: "EX",
+};
+
+function streetHit(
+  municipality: string,
+  longitude: number,
+  latitude: number,
+  extras: Partial<Place> = {},
+): Place {
+  return {
+    name: "12 Cedar Street",
+    longitude,
+    latitude,
+    featureType: "address",
+    placeName: municipality,
+    ...coastContext,
+    ...extras,
+  };
+}
+
+function lookupContext(municipality?: string) {
+  return {
+    reverse: {
+      remaining: () => 8,
+      lookup: async () => ({ status: "ok" as const, area: null }),
+    },
+    ...(municipality
+      ? {
+          activeArea: {
+            municipality,
+            regionName: "Coast Region",
+            countryName: "Exampleland",
+            countryCode: "EX",
+          },
+        }
+      : {}),
+  };
+}
+
+describe("lookupNamedPlace same-name locality", () => {
+  it("resolves the active-municipality street address among same-name hits", async () => {
+    const local = streetHit("Harbor City", 10.1, 20.1);
+    const adapter = createMockAdapter(async () => [
+      local,
+      streetHit("Mill Town", 11.1, 21.1),
+      streetHit("Ridge Town", 12.1, 22.1),
+    ]);
+
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "12 Cedar Street",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: local });
+  });
+
+  it("uses the same several-match rule for a second municipality", async () => {
+    const local = streetHit("Mill Town", 11.1, 21.1);
+    const adapter = createMockAdapter(async () => [
+      streetHit("Harbor City", 10.1, 20.1),
+      local,
+      streetHit("Ridge Town", 12.1, 22.1),
+    ]);
+
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "12 Cedar Street",
+        undefined,
+        lookupContext("Mill Town"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: local });
+  });
+
+  it("still asks when two exact matches remain inside the active municipality", async () => {
+    const adapter = createMockAdapter(async () => [
+      streetHit("Harbor City", 10.1, 20.1, { neighborhoodName: "North End" }),
+      streetHit("Harbor City", 10.2, 20.2, { neighborhoodName: "South End" }),
+    ]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "12 Cedar Street",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toBe(
+        'Which place did you mean for "12 Cedar Street"?',
+      );
+      expect(result.options.length).toBeGreaterThan(1);
+    }
+  });
+
+  it("still asks when several exact matches remain and no active municipality is available", async () => {
+    const adapter = createMockAdapter(async () => [
+      streetHit("Harbor City", 10.1, 20.1),
+      streetHit("Mill Town", 11.1, 21.1),
+    ]);
+
+    const result = await lookupNamedPlace(adapter, "12 Cedar Street");
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toBe(
+        'Which place did you mean for "12 Cedar Street"?',
+      );
+    }
+  });
+
+  it("asks with pre-filter matches when the sole survivor is outside the active municipality", async () => {
+    const adapter = createMockAdapter(async () => [
+      {
+        name: "Lakeside",
+        longitude: 30.1,
+        latitude: 40.2,
+        featureType: "place",
+        placeName: "Lakeside",
+        ...coastContext,
+      },
+      {
+        name: "Lakeside",
+        longitude: 11.1,
+        latitude: 21.1,
+        featureType: "poi",
+        placeName: "Mill Town",
+        ...coastContext,
+      },
+    ]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "Lakeside",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toBe('Which place did you mean for "Lakeside"?');
+      expect(result.options.join(" ")).toContain("Lakeside");
+      expect(result.options.join(" ")).toContain("Mill Town");
+      expect(result.options.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("asks with both exact hits when neither is in the active town", async () => {
+    const adapter = createMockAdapter(async () => [
+      streetHit("Mill Town", 11.1, 21.1),
+      streetHit("Ridge Town", 12.1, 22.1),
+    ]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "12 Cedar Street",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toBe(
+        'Which place did you mean for "12 Cedar Street"?',
+      );
+      expect(result.options.join(" ")).toContain("Mill Town");
+      expect(result.options.join(" ")).toContain("Ridge Town");
+    }
+  });
+
+  it("keeps the which-place question and a typed option when pre-filter labels are not unique", async () => {
+    const adapter = createMockAdapter(async () => [
+      {
+        name: "12 Cedar Street",
+        longitude: 11.1,
+        latitude: 21.1,
+        featureType: "address",
+      },
+      {
+        name: "12 Cedar Street",
+        longitude: 12.1,
+        latitude: 22.1,
+        featureType: "address",
+      },
+    ]);
+    adapter.reverseGeocode = vi.fn(async () => ({
+      municipality: "Mill Town",
+      regionName: "Coast Region",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    }));
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "12 Cedar Street",
+      undefined,
+      {
+        reverse: {
+          remaining: () => 8,
+          lookup: async () => ({
+            status: "ok" as const,
+            area: {
+              municipality: "Mill Town",
+              regionName: "Coast Region",
+              countryName: "Exampleland",
+              countryCode: "EX",
+            },
+          }),
+        },
+        activeArea: {
+          municipality: "Harbor City",
+          regionName: "Coast Region",
+          countryName: "Exampleland",
+          countryCode: "EX",
+        },
+      },
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toBe(
+        'Which place did you mean for "12 Cedar Street"?',
+      );
+      expect(result.options).toContain("I will type the place name");
+      expect(result.options.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("resolves one exact match in a neighboring town of the same region", async () => {
+    const neighbor: Place = {
+      name: "Harbor Museum",
+      longitude: 11.1,
+      latitude: 21.1,
+      featureType: "poi",
+      placeName: "Mill Town",
+      ...coastContext,
+    };
+    const adapter = createMockAdapter(async () => [neighbor]);
+
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "Harbor Museum",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: neighbor });
+  });
+
+  it("asks to confirm one exact match in another region", async () => {
+    const remote: Place = {
+      name: "Harbor Museum",
+      longitude: 50.1,
+      latitude: 60.1,
+      featureType: "poi",
+      placeName: "Far Town",
+      regionName: "Other Region",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    };
+    const adapter = createMockAdapter(async () => [remote]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "Harbor Museum",
+      undefined,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toMatch(/^Please confirm the place/);
+    }
+  });
+
+  it("resolves one exact match when the query names the candidate municipality", async () => {
+    const namedTown: Place = {
+      name: "Mill Town",
+      longitude: 11.1,
+      latitude: 21.1,
+      featureType: "place",
+      placeName: "Mill Town",
+      ...coastContext,
+    };
+    const adapter = createMockAdapter(async () => [namedTown]);
+
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "Mill Town",
+        undefined,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({ status: "resolved", place: namedTown });
+  });
+});

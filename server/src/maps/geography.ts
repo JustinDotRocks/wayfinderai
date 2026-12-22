@@ -418,6 +418,18 @@ export function namedPlaceClarification(
   };
 }
 
+export function namedPlaceWhichClarification(
+  queryText: string,
+  places: Place[],
+): PlaceChoice {
+  const labels = uniquePlaceLabels(places);
+  return {
+    status: "clarification",
+    question: `Which place did you mean for "${queryText}"?`,
+    options: labels ?? [GENERIC_PLACE_OPTION],
+  };
+}
+
 export function nearbyClarification(
   queryText: string,
   nearQueryText: string,
@@ -503,6 +515,26 @@ export function applyLocalityRule(
     return true;
   }
   return false;
+}
+
+export function matchesActiveRegion(
+  place: Place,
+  activeArea: GeographicArea | undefined,
+): boolean {
+  if (!activeArea?.municipality) {
+    return false;
+  }
+  if (!municipalityName(place)) {
+    return false;
+  }
+  const candidate = areaFromPlace(place);
+  if (!hasKnownRegion(candidate) || !hasKnownRegion(activeArea)) {
+    return false;
+  }
+  if (compareRegion(candidate, activeArea) !== "match") {
+    return false;
+  }
+  return compareCountry(candidate, activeArea) !== "conflict";
 }
 
 function mergeField(
@@ -612,6 +644,10 @@ function hasCompleteMunicipalityAffix(
     normalizedText.startsWith(`${normalizedMunicipality} `) ||
     normalizedText.endsWith(` ${normalizedMunicipality}`)
   );
+}
+
+function hasKnownRegion(area: GeographicArea): boolean {
+  return Boolean(area.regionName || area.regionCode || area.regionCodeFull);
 }
 
 function hasRegionOrCountry(area: GeographicArea): boolean {
