@@ -10,7 +10,7 @@ import {
   namesMunicipality,
   PLAN_REVERSE_BUDGET,
   PlaceClarificationError,
-  verifyPlaceGeography,
+  verifyPlaceGeographyOrKeep,
   type Coordinates,
   type GeographicArea,
   type MapboxAdapter,
@@ -522,20 +522,13 @@ async function areaForResolvedPlace(
   place: Place,
   reverse: ReverseLookupSession,
 ): Promise<GeographicArea> {
-  try {
-    const verification = await verifyPlaceGeography(place, reverse, {
-      locality: true,
-    });
-    if (verification.status === "verified") {
-      return areaFromPlace(verification.place);
-    }
-    return areaFromPlace(place);
-  } catch (error) {
-    if (isAdministrativeFeature(place) || municipalityName(place)) {
-      return areaFromPlace(place);
-    }
-    throw error;
+  const verification = await verifyPlaceGeographyOrKeep(place, reverse, {
+    locality: true,
+  });
+  if (verification.status === "verified") {
+    return areaFromPlace(verification.place);
   }
+  return areaFromPlace(place);
 }
 
 function isClarification(

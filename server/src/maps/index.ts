@@ -16,6 +16,7 @@ export {
   relativePlaceMatch,
   resolvePlanningArea,
   verifyPlaceGeography,
+  verifyPlaceGeographyOrKeep,
   type NamedLookupContext,
   type PlanningAreaChoice,
   type ResolvedPlanningArea,

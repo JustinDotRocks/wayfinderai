@@ -3,6 +3,7 @@ import {
   createReverseLookupSession,
   namesMunicipality,
   relativePlaceMatch,
+  verifyPlaceGeographyOrKeep,
   type GeographicArea,
   type MapboxAdapter,
   type Place,
@@ -166,6 +167,62 @@ describe("geography helpers", () => {
     await expect(
       session.lookup({ longitude: 3, latitude: 4 }),
     ).resolves.toEqual({ status: "exhausted" });
+  });
+
+  it("keeps a place with a known municipality when optional reverse fails", async () => {
+    const grocery: Place = {
+      name: "Grocery",
+      longitude: -79.381,
+      latitude: 43.651,
+      featureType: "poi",
+      placeName: "Toronto",
+    };
+    const adapter = adapterWithReverse(async () => {
+      throw new Error("reverse failed");
+    });
+    const session = createReverseLookupSession(adapter, 8);
+
+    await expect(
+      verifyPlaceGeographyOrKeep(grocery, session, { locality: true }),
+    ).resolves.toEqual({ status: "verified", place: grocery });
+  });
+
+  it("rethrows when reverse fails while a qualifier is still missing", async () => {
+    const hill: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+    };
+    const adapter = adapterWithReverse(async () => {
+      throw new Error("reverse failed");
+    });
+    const session = createReverseLookupSession(adapter, 8);
+
+    await expect(
+      verifyPlaceGeographyOrKeep(hill, session, {
+        qualifiers: true,
+        queryText: "Signal Hill, NL",
+      }),
+    ).rejects.toThrow("reverse failed");
+  });
+
+  it("leaves a missing qualifier unverified when reverse returns null", async () => {
+    const hill: Place = {
+      name: "Signal Hill",
+      longitude: -52.6814,
+      latitude: 47.5707,
+      featureType: "poi",
+    };
+    const adapter = adapterWithReverse(async () => null);
+    const session = createReverseLookupSession(adapter, 8);
+
+    await expect(
+      verifyPlaceGeographyOrKeep(hill, session, {
+        qualifiers: true,
+        queryText: "Signal Hill, NL",
+      }),
+    ).resolves.toEqual({ status: "unverified" });
   });
 });
 

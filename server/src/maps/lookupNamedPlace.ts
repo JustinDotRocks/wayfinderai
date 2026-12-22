@@ -8,12 +8,11 @@ import {
 import {
   applyLocalityRule,
   createReverseLookupSession,
-  isAdministrativeFeature,
   isQualifiedQuery,
   namedPlaceClarification,
   PLAN_REVERSE_BUDGET,
   relativePlaceMatch,
-  verifyPlaceGeography,
+  verifyPlaceGeographyOrKeep,
   type NamedLookupContext,
 } from "./geography.js";
 import type {
@@ -70,21 +69,11 @@ export async function lookupNamedPlace(
       continue;
     }
 
-    let verification;
-    try {
-      verification = await verifyPlaceGeography(candidate, reverse, {
-        qualifiers: qualified,
-        locality: Boolean(lookupContext.activeArea?.municipality) && !qualified,
-        queryText,
-      });
-    } catch (error) {
-      if (qualified || isAdministrativeFeature(candidate)) {
-        verifiedPlaces.push(candidate);
-        verifiedExact.push(candidate);
-        continue;
-      }
-      throw error;
-    }
+    const verification = await verifyPlaceGeographyOrKeep(candidate, reverse, {
+      qualifiers: qualified,
+      locality: Boolean(lookupContext.activeArea?.municipality) && !qualified,
+      queryText,
+    });
     if (verification.status === "exhausted") {
       exactBudgetExhausted = true;
       unverifiedExact += 1;
@@ -158,7 +147,7 @@ export async function lookupNamedPlace(
   if (!qualified && activeMunicipality) {
     const relativeMatches: Place[] = [];
     for (const candidate of [...exactCandidates, ...partialCandidates, ...places]) {
-      const verification = await verifyPlaceGeography(candidate, reverse, {
+      const verification = await verifyPlaceGeographyOrKeep(candidate, reverse, {
         locality: true,
         queryText,
       });
@@ -181,7 +170,7 @@ export async function lookupNamedPlace(
   }
 
   for (const candidate of partialCandidates) {
-    const verification = await verifyPlaceGeography(candidate, reverse, {
+    const verification = await verifyPlaceGeographyOrKeep(candidate, reverse, {
       qualifiers: qualified,
       queryText,
     });

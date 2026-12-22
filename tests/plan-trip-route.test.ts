@@ -3192,4 +3192,338 @@ describe("POST /api/trips/plan", () => {
     expect(response.status).toBe(200);
     expect(body.status).toBe("planned");
   });
+
+  it("does not fail a remote municipality trip with a nearby stop when optional region reverse fails", async () => {
+    const remotePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "Toronto", category: null },
+      destination: { queryText: "Niagara Falls", category: null },
+      stops: [
+        {
+          queryText: "grocery near Toronto",
+          category: "grocery",
+          plannedDurationMin: null,
+          kind: "waypoint",
+        },
+      ],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Toronto" } },
+        { name: "geocodePlace", arguments: { queryText: "Niagara Falls" } },
+        {
+          name: "searchNearbyPlaces",
+          arguments: { queryText: "grocery", nearQueryText: "Toronto" },
+        },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["Toronto", "grocery near Toronto", "Niagara Falls"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(remotePlan),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
+      new Error("reverse failed"),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "toronto") {
+        return [
+          {
+            name: "Toronto",
+            longitude: -79.38,
+            latitude: 43.65,
+            featureType: "place",
+          },
+        ];
+      }
+      return [
+        {
+          name: "Niagara Falls",
+          longitude: -79.08,
+          latitude: 43.08,
+          featureType: "place",
+        },
+      ];
+    });
+    vi.mocked(mapboxAdapter.searchNearbyPlaces).mockResolvedValue([
+      {
+        name: "Grocery",
+        longitude: -79.381,
+        latitude: 43.651,
+        featureType: "poi",
+        placeName: "Toronto",
+      },
+    ]);
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest:
+          "Drive from Toronto to Niagara Falls and stop at a grocery near Toronto",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+  });
+
+  it("does not fail a Toronto to downtown trip when optional region reverse fails", async () => {
+    const remotePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "Toronto", category: null },
+      destination: { queryText: "downtown", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Toronto" } },
+        { name: "geocodePlace", arguments: { queryText: "downtown" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["Toronto", "downtown"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(remotePlan),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
+      new Error("reverse failed"),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "toronto") {
+        return [
+          {
+            name: "Toronto",
+            longitude: -79.38,
+            latitude: 43.65,
+            featureType: "place",
+          },
+        ];
+      }
+      return [
+        {
+          name: "Downtown Toronto",
+          longitude: -79.39,
+          latitude: 43.66,
+          featureType: "neighborhood",
+          placeName: "Toronto",
+        },
+      ];
+    });
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from Toronto to downtown",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+  });
+
+  it("does not fail a Toronto to CN Tower trip when optional region reverse fails", async () => {
+    const remotePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "Toronto", category: null },
+      destination: { queryText: "CN Tower", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Toronto" } },
+        { name: "geocodePlace", arguments: { queryText: "CN Tower" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["Toronto", "CN Tower"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(remotePlan),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
+      new Error("reverse failed"),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "toronto") {
+        return [
+          {
+            name: "Toronto",
+            longitude: -79.38,
+            latitude: 43.65,
+            featureType: "place",
+          },
+        ];
+      }
+      return [
+        {
+          name: "CN Tower",
+          longitude: -79.387,
+          latitude: 43.643,
+          featureType: "poi",
+          placeName: "Toronto",
+        },
+      ];
+    });
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from Toronto to CN Tower",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+  });
+
+  it("returns 502 when GPS reverse fails for an unqualified local trip", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(currentLocationPlan()),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
+      new Error("reverse failed"),
+    );
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body: unknown = await response.json();
+    expect(response.status).toBe(502);
+    expect(body).toEqual({ error: "Plan request failed" });
+  });
+
+  it("clarifies Signal Hill, NL when reverse returns null and the hit omits region metadata", async () => {
+    const qualifiedPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Signal Hill, NL", category: "landmark" },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Signal Hill, NL" } },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "Signal Hill, NL"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(qualifiedPlan),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockResolvedValue(null);
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Signal Hill",
+        longitude: -52.6814,
+        latitude: 47.5707,
+        featureType: "poi",
+      },
+    ]);
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill, NL",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("clarification");
+  });
+
+  it("returns 502 when reverse throws for Signal Hill, NL and the hit omits region metadata", async () => {
+    const qualifiedPlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "current location", category: null },
+      destination: { queryText: "Signal Hill, NL", category: "landmark" },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Signal Hill, NL" } },
+        {
+          name: "computeRoute",
+          arguments: {
+            queryTexts: ["current location", "Signal Hill, NL"],
+          },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(qualifiedPlan),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
+      new Error("reverse failed"),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async () => [
+      {
+        name: "Signal Hill",
+        longitude: -52.6814,
+        latitude: 47.5707,
+        featureType: "poi",
+      },
+    ]);
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from current location to Signal Hill, NL",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body: unknown = await response.json();
+    expect(response.status).toBe(502);
+    expect(body).toEqual({ error: "Plan request failed" });
+  });
 });

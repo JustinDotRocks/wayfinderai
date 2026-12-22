@@ -218,26 +218,24 @@ export function relativePlaceMatch(
   );
 }
 
-export async function verifyPlaceGeography(
-  place: Place,
-  reverse: ReverseLookupSession,
-  needed: {
-    qualifiers?: boolean;
-    locality?: boolean;
-    queryText?: string;
-  },
-): Promise<
+export type PlaceGeographyNeed = {
+  qualifiers?: boolean;
+  locality?: boolean;
+  queryText?: string;
+};
+
+export type PlaceGeographyVerification =
   | { status: "verified"; place: Place }
   | { status: "rejected" }
   | { status: "unverified" }
-  | { status: "exhausted" }
-> {
-  const qualifierMissing =
-    needed.qualifiers === true &&
-    needed.queryText !== undefined &&
-    requiredQualifiers(needed.queryText).some(
-      (qualifier) => qualifierStatus(place, qualifier) === "missing",
-    );
+  | { status: "exhausted" };
+
+export async function verifyPlaceGeography(
+  place: Place,
+  reverse: ReverseLookupSession,
+  needed: PlaceGeographyNeed,
+): Promise<PlaceGeographyVerification> {
+  const qualifierMissing = missingQualifier(place, needed);
   const localityMissing =
     needed.locality === true && municipalityName(place) === undefined;
   const regionMissing =
@@ -269,6 +267,41 @@ export async function verifyPlaceGeography(
   return { status: "verified", place: merged };
 }
 
+export async function verifyPlaceGeographyOrKeep(
+  place: Place,
+  reverse: ReverseLookupSession,
+  needed: PlaceGeographyNeed,
+): Promise<PlaceGeographyVerification> {
+  try {
+    return await verifyPlaceGeography(place, reverse, needed);
+  } catch (error) {
+    if (optionalReverseFailureKeepsPlace(place, needed)) {
+      return { status: "verified", place };
+    }
+    throw error;
+  }
+}
+
+function missingQualifier(place: Place, needed: PlaceGeographyNeed): boolean {
+  return (
+    needed.qualifiers === true &&
+    needed.queryText !== undefined &&
+    requiredQualifiers(needed.queryText).some(
+      (qualifier) => qualifierStatus(place, qualifier) === "missing",
+    )
+  );
+}
+
+function optionalReverseFailureKeepsPlace(
+  place: Place,
+  needed: PlaceGeographyNeed,
+): boolean {
+  if (missingQualifier(place, needed)) {
+    return false;
+  }
+  return isAdministrativeFeature(place) || municipalityName(place) !== undefined;
+}
+
 export type PlanningAreaChoice =
   | { status: "resolved"; place: Place; area: GeographicArea }
   | Extract<PlaceChoice, { status: "clarification" }>;
@@ -298,10 +331,14 @@ export async function resolvePlanningArea(
         continue;
       }
       if (status === "missing") {
-        const verification = await verifyPlaceGeography(candidate, reverse, {
-          qualifiers: true,
-          queryText,
-        });
+        const verification = await verifyPlaceGeographyOrKeep(
+          candidate,
+          reverse,
+          {
+            qualifiers: true,
+            queryText,
+          },
+        );
         if (verification.status === "exhausted") {
           unverifiedExact += 1;
           continue;

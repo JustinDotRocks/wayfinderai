@@ -4,7 +4,7 @@ import {
   nearbyClarification,
   nearbyHitPassesLocality,
   PlaceClarificationError,
-  verifyPlaceGeography,
+  verifyPlaceGeographyOrKeep,
   type Coordinates,
   type GeographicArea,
   type MapboxAdapter,
@@ -82,10 +82,14 @@ async function runSearchNearbyPlaces(
   const anchorPlace = await resolveAnchorPlace(adapter, nearQueryText, context);
   let verifiedAnchor = anchorPlace;
   if (context?.reverse) {
-    const verification = await verifyPlaceGeography(anchorPlace, context.reverse, {
-      locality: true,
-      queryText: nearQueryText,
-    });
+    const verification = await verifyPlaceGeographyOrKeep(
+      anchorPlace,
+      context.reverse,
+      {
+        locality: true,
+        queryText: nearQueryText,
+      },
+    );
     if (verification.status === "verified") {
       verifiedAnchor = verification.place;
     }
@@ -104,7 +108,7 @@ async function runSearchNearbyPlaces(
   const kept: Place[] = [];
   for (const hit of hits) {
     let verifiedHit = hit;
-    const verification = await verifyPlaceGeography(hit, context.reverse, {
+    const verification = await verifyPlaceGeographyOrKeep(hit, context.reverse, {
       locality: true,
       queryText,
     });
