@@ -399,6 +399,49 @@ describe('Plan a trip route', () => {
     expect(screen.queryByText('20.25')).not.toBeInTheDocument()
     expect(screen.queryByText('20.4')).not.toBeInTheDocument()
     expect(screen.queryByText('21.2')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('list', { name: 'Leg times' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows per-leg drive times for a 3-stop planned route', async () => {
+    mockGeolocationDenied()
+    const plannedWithLegs = {
+      ...plannedDraft,
+      route: {
+        ...plannedDraft.route,
+        legs: [
+          { distanceMeters: 400, durationSeconds: 60 },
+          { distanceMeters: 800, durationSeconds: 120 },
+        ],
+      },
+    }
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/geo/planning-area') {
+        return jsonResponse(200, {
+          status: 'resolved',
+          planningArea: {
+            municipality: 'Harbor City',
+            region: 'Coast Region',
+            country: 'Exampleland',
+          },
+        })
+      }
+      return jsonResponse(200, plannedWithLegs)
+    })
+
+    await renderAndWaitForLocation('off')
+    typeTripRequest('A walk with one stop')
+    clickPlan()
+
+    expect(await screen.findByText('Distance: 1.2 km')).toBeInTheDocument()
+    expect(screen.getByText('ETA: 3 min')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Leg times' })).toBeInTheDocument()
+    expect(screen.getByText('1 to 2: 1 min')).toBeInTheDocument()
+    expect(screen.getByText('2 to 3: 2 min')).toBeInTheDocument()
   })
 
   it('keeps the current location marker when a route is drawn', async () => {

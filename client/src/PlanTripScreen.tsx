@@ -24,10 +24,16 @@ type ResolvedPlace = {
   latitude: number
 }
 
+type DraftRouteLeg = {
+  distanceMeters: number
+  durationSeconds: number
+}
+
 type DraftRoute = {
   geometry: RoutePoint[]
   distanceMeters: number
   durationSeconds: number
+  legs?: DraftRouteLeg[]
 }
 
 type DraftPlan = {
@@ -155,11 +161,44 @@ function parseRoute(value: unknown): DraftRoute | null {
     })
   }
 
-  return {
+  const route: DraftRoute = {
     geometry,
     distanceMeters: value.distanceMeters,
     durationSeconds: value.durationSeconds,
   }
+  if ('legs' in value) {
+    const legs = parseRouteLegs(value.legs)
+    if (legs) {
+      route.legs = legs
+    }
+  }
+  return route
+}
+
+function parseRouteLegs(value: unknown): DraftRouteLeg[] | null {
+  if (!Array.isArray(value)) {
+    return null
+  }
+  const legs: DraftRouteLeg[] = []
+  for (const item of value) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !('distanceMeters' in item) ||
+      !isFiniteNumber(item.distanceMeters) ||
+      item.distanceMeters < 0 ||
+      !('durationSeconds' in item) ||
+      !isFiniteNumber(item.durationSeconds) ||
+      item.durationSeconds < 0
+    ) {
+      return null
+    }
+    legs.push({
+      distanceMeters: item.distanceMeters,
+      durationSeconds: item.durationSeconds,
+    })
+  }
+  return legs
 }
 
 function parsePlanSuccess(
@@ -684,6 +723,17 @@ export function PlanTripScreen() {
           <p className="draft-eta">
             ETA: {formatEta(draft.route.durationSeconds)}
           </p>
+          {draft.route.legs &&
+          draft.route.legs.length > 0 &&
+          draft.route.legs.length === draftNames.length - 1 ? (
+            <ul className="draft-legs" aria-label="Leg times">
+              {draft.route.legs.map((leg, index) => (
+                <li key={index}>
+                  {index + 1} to {index + 2}: {formatEta(leg.durationSeconds)}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </>
       ) : null}
       <TripMap
