@@ -272,18 +272,84 @@ export function collapseDuplicatePlaces(places: Place[]): Place[] {
 function sameResult(left: Place, right: Place): boolean {
   const leftId = featureId(left);
   const rightId = featureId(right);
-  if (leftId && rightId) {
-    return leftId === rightId;
+  if (leftId && rightId && leftId === rightId) {
+    return true;
   }
-  if (leftId || rightId) {
+
+  const leftMunicipality = municipalityOf(left);
+  const rightMunicipality = municipalityOf(right);
+  const leftRegion = normalizedField(left.regionName);
+  const rightRegion = normalizedField(right.regionName);
+  const leftCountry = normalizedField(left.countryCode);
+  const rightCountry = normalizedField(right.countryCode);
+  if (
+    !leftMunicipality ||
+    !rightMunicipality ||
+    !leftRegion ||
+    !rightRegion ||
+    !leftCountry ||
+    !rightCountry
+  ) {
+    return !leftId && !rightId && sameIncompleteResult(left, right);
+  }
+  if (
+    identityName(left) !== identityName(right) ||
+    leftMunicipality !== rightMunicipality ||
+    leftRegion !== rightRegion ||
+    leftCountry !== rightCountry
+  ) {
     return false;
   }
+
+  const leftStreet = streetAddress(left);
+  const rightStreet = streetAddress(right);
+  if (!leftStreet && !rightStreet) {
+    return true;
+  }
+  if (leftStreet && rightStreet && leftStreet === rightStreet) {
+    return true;
+  }
+  return false;
+}
+
+function sameIncompleteResult(left: Place, right: Place): boolean {
   return (
     identityName(left) === identityName(right) &&
     left.featureType === right.featureType &&
     left.longitude === right.longitude &&
     left.latitude === right.latitude
   );
+}
+
+function municipalityOf(place: Place): string | undefined {
+  return normalizedField(place.placeName) ?? normalizedField(place.localityName);
+}
+
+function normalizedField(value: string | undefined): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const normalized = normalizePlaceText(value);
+  return normalized === "" ? undefined : normalized;
+}
+
+function streetAddress(place: Place): string | undefined {
+  if (isStreetOrAddress(place)) {
+    return normalizedStreet(place.name);
+  }
+  const firstSegment = place.fullAddress?.split(",")[0];
+  if (firstSegment && looksLikeStreetAddress(firstSegment)) {
+    return normalizedStreet(firstSegment);
+  }
+  if (place.featureType === undefined && looksLikeStreetAddress(place.name)) {
+    return normalizedStreet(place.name);
+  }
+  return undefined;
+}
+
+function normalizedStreet(value: string): string | undefined {
+  const normalized = normalizeStreetAddressText(value);
+  return normalized === "" ? undefined : normalized;
 }
 
 function featureId(place: Place): string | undefined {
@@ -348,7 +414,10 @@ export function uniquePlaceLabels(places: Place[]): string[] | undefined {
 }
 
 function allUnique(values: string[]): boolean {
-  return new Set(values.map((value) => value.trim())).size === values.length;
+  return (
+    new Set(values.map((value) => value.trim().toLowerCase())).size ===
+    values.length
+  );
 }
 
 function clarification(question: string, options: string[]): PlaceChoice {

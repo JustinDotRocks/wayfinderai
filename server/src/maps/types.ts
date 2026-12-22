@@ -33,10 +33,16 @@ export type GeocodePlaceOptions = {
   types?: string;
 };
 
+export type RouteLeg = {
+  distanceMeters: number;
+  durationSeconds: number;
+};
+
 export type Route = {
   distanceMeters: number;
   durationSeconds: number;
   geometry: Coordinates[];
+  legs?: RouteLeg[];
 };
 
 export type MapboxAdapterErrorCode = "mapbox_error" | "timeout" | "invalid_input";
@@ -61,6 +67,7 @@ export type PlaceChoice =
       status: "clarification";
       question: string;
       options: string[];
+      noActiveMunicipalityMatch?: boolean;
     };
 
 export class PlaceClarificationError extends Error {

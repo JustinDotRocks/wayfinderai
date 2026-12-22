@@ -373,6 +373,143 @@ describe("Mapbox adapter", () => {
     expect(requested).toContain("overview=full");
   });
 
+  it("maps valid directions legs onto Route", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        code: "Ok",
+        routes: [
+          {
+            distance: 1800,
+            duration: 240,
+            geometry: {
+              type: "LineString",
+              coordinates: [
+                [-52.7126, 47.5615],
+                [-52.709, 47.567],
+                [-52.7, 47.57],
+              ],
+            },
+            legs: [
+              { distance: 700, duration: 90, summary: "first hop", steps: [] },
+              { distance: 1100, duration: 150, summary: "second hop", steps: [] },
+            ],
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(
+      adapter.computeRoute([
+        { longitude: -52.7126, latitude: 47.5615 },
+        { longitude: -52.709, latitude: 47.567 },
+        { longitude: -52.7, latitude: 47.57 },
+      ]),
+    ).resolves.toEqual({
+      distanceMeters: 1800,
+      durationSeconds: 240,
+      geometry: [
+        { longitude: -52.7126, latitude: 47.5615 },
+        { longitude: -52.709, latitude: 47.567 },
+        { longitude: -52.7, latitude: 47.57 },
+      ],
+      legs: [
+        { distanceMeters: 700, durationSeconds: 90 },
+        { distanceMeters: 1100, durationSeconds: 150 },
+      ],
+    });
+  });
+
+  it("omits legs when the directions payload has none", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        code: "Ok",
+        routes: [
+          {
+            distance: 1200.5,
+            duration: 180.25,
+            geometry: {
+              type: "LineString",
+              coordinates: [
+                [-52.7126, 47.5615],
+                [-52.709, 47.567],
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+    const route = await adapter.computeRoute([
+      { longitude: -52.7126, latitude: 47.5615 },
+      { longitude: -52.709, latitude: 47.567 },
+    ]);
+
+    expect(route).toEqual({
+      distanceMeters: 1200.5,
+      durationSeconds: 180.25,
+      geometry: [
+        { longitude: -52.7126, latitude: 47.5615 },
+        { longitude: -52.709, latitude: 47.567 },
+      ],
+    });
+    expect(route).not.toHaveProperty("legs");
+  });
+
+  it.each([
+    {
+      name: "a negative duration",
+      legs: [{ distance: 700, duration: -1 }],
+    },
+    {
+      name: "a NaN distance",
+      legs: [{ distance: Number.NaN, duration: 90 }],
+    },
+    {
+      name: "a missing duration",
+      legs: [{ distance: 700 }],
+    },
+    {
+      name: "a non-object entry",
+      legs: ["bad-leg"],
+    },
+  ])("omits legs when Directions returns $name", async ({ legs }) => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        code: "Ok",
+        routes: [
+          {
+            distance: 1200.5,
+            duration: 180.25,
+            geometry: {
+              type: "LineString",
+              coordinates: [
+                [-52.7126, 47.5615],
+                [-52.709, 47.567],
+              ],
+            },
+            legs,
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+    const route = await adapter.computeRoute([
+      { longitude: -52.7126, latitude: 47.5615 },
+      { longitude: -52.709, latitude: 47.567 },
+    ]);
+
+    expect(route).toEqual({
+      distanceMeters: 1200.5,
+      durationSeconds: 180.25,
+      geometry: [
+        { longitude: -52.7126, latitude: 47.5615 },
+        { longitude: -52.709, latitude: 47.567 },
+      ],
+    });
+    expect(route).not.toHaveProperty("legs");
+  });
+
   it("throws MapboxAdapterError with mapbox_error on HTTP failure", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse({ message: "Unauthorized" }, 401),

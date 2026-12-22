@@ -160,7 +160,17 @@ export async function lookupNamedPlace(
       return namedPlaceWhichClarification(queryText, distinctExact);
     }
     if (survivors.length === 0) {
-      return namedPlaceWhichClarification(queryText, distinctExact);
+      const clarification = namedPlaceWhichClarification(
+        queryText,
+        distinctExact,
+      );
+      if (clarification.status !== "clarification") {
+        return clarification;
+      }
+      return {
+        ...clarification,
+        noActiveMunicipalityMatch: true,
+      };
     }
     return namedPlaceClarification(queryText, survivors, false, false);
   }

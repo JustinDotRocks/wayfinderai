@@ -976,4 +976,302 @@ describe("POST /api/trips/plan same-name places", () => {
     expect(clarification.options).toContain("I will type the place name");
     expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
   });
+
+  function millTownTripPlaces(cedarHits: Place[]): Record<string, Place[]> {
+    return {
+      "mill town": [areaPlace("Mill Town", 11.1, 21.1)],
+      "12 cedar street": cedarHits,
+      "12 cedar street, ridge town": cedarHits,
+    };
+  }
+
+  function cedarGeocodeCalls(): number {
+    return vi
+      .mocked(mapboxAdapter.geocodePlace)
+      .mock.calls.filter(
+        ([query]) => query.trim().toLowerCase() === "12 cedar street",
+      ).length;
+  }
+
+  function expectWhichCedarClarification(body: Record<string, unknown>) {
+    expect(body.status).toBe("clarification");
+    expect(body).not.toHaveProperty("noActiveMunicipalityMatch");
+    const clarification = body.clarification as {
+      question: string;
+      options: string[];
+    };
+    expect(clarification).not.toHaveProperty("noActiveMunicipalityMatch");
+    expect(clarification.question).toBe(
+      'Which place did you mean for "12 Cedar Street"?',
+    );
+  }
+
+  it("falls back to the GPS municipality when the origin town has no exact street hit", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
+    );
+    mockPlanningAndPlaces(
+      millTownTripPlaces([
+        street("Harbor City", 10.2, 20.2),
+        street("Ridge Town", 12.1, 22.1),
+      ]),
+    );
+    const sessionId = await createSession();
+    const result = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body.status).toBe("planned");
+    expect((result.body.destination as { longitude: number }).longitude).toBe(
+      10.2,
+    );
+    expect(cedarGeocodeCalls()).toBe(1);
+    expect(JSON.stringify(modelAdapter.complete.mock.calls[0]?.[0])).not.toMatch(
+      /latitude|longitude|planningArea|municipality/,
+    );
+  });
+
+  it("collapses overlapping exact street hits in the origin municipality", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
+    );
+    mockPlanningAndPlaces(
+      millTownTripPlaces([
+        {
+          ...street("Mill Town", 11.1, 21.1),
+          neighborhoodName: "North End",
+        },
+        {
+          ...street("Mill Town", 11.2, 21.2),
+          neighborhoodName: "South End",
+        },
+        street("Harbor City", 10.2, 20.2),
+      ]),
+    );
+    const sessionId = await createSession();
+    const result = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body.status).toBe("planned");
+    expect((result.body.destination as { longitude: number }).longitude).toBe(
+      11.1,
+    );
+  });
+
+  it("keeps the original clarification when the GPS municipality is not uniquely decisive", async () => {
+    const sessionId = await createSession();
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
+    );
+
+    mockPlanningAndPlaces(
+      millTownTripPlaces([
+        street("Ridge Town", 12.1, 22.1),
+        street("Lakeside", 30.1, 40.2),
+      ]),
+    );
+    const noHarborHit = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+    expect(noHarborHit.status).toBe(200);
+    expectWhichCedarClarification(noHarborHit.body);
+
+    mockPlanningAndPlaces(
+      millTownTripPlaces([
+        {
+          ...townPlace("12 Cedar Street", "Harbor City", 10.2, 20.2),
+          fullAddress: "12 Cedar Street, Harbor City, Coast Region, Exampleland",
+          neighborhoodName: "North End",
+        },
+        {
+          ...townPlace("12 Cedar Street", "Harbor City", 10.3, 20.3),
+          fullAddress: "40 Cedar Street, Harbor City, Coast Region, Exampleland",
+          neighborhoodName: "South End",
+        },
+        street("Ridge Town", 12.1, 22.1),
+      ]),
+    );
+    const twoHarborHits = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+    expect(twoHarborHits.status).toBe(200);
+    expectWhichCedarClarification(twoHarborHits.body);
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to the GPS municipality when a manual area or starting address is set", async () => {
+    const sessionId = await createSession();
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
+    );
+    const happyPathHits = [
+      street("Harbor City", 10.2, 20.2),
+      street("Ridge Town", 12.1, 22.1),
+    ];
+
+    mockPlanningAndPlaces(millTownTripPlaces(happyPathHits), "Mill Town");
+    const planningAreaResult = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+      planningArea: { municipality: "Mill Town" },
+    });
+    expect(planningAreaResult.status).toBe(200);
+    expectWhichCedarClarification(planningAreaResult.body);
+
+    mockPlanningAndPlaces(millTownTripPlaces(happyPathHits));
+    const startingAddressResult = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+      startingAddress: "Mill Town",
+    });
+    expect(startingAddressResult.status).toBe(200);
+    expectWhichCedarClarification(startingAddressResult.body);
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to the GPS municipality for a qualified stop query", async () => {
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(namedPlan("Mill Town", "12 Cedar Street, Ridge Town")),
+    );
+    mockPlanningAndPlaces(
+      millTownTripPlaces([
+        street("Harbor City", 10.2, 20.2),
+        street("Ridge Town", 12.1, 22.1),
+      ]),
+    );
+    const sessionId = await createSession();
+    const result = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street, Ridge Town",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+    expect(result.status).toBe(200);
+    if (result.body.status === "planned") {
+      expect((result.body.destination as { longitude: number }).longitude).toBe(
+        12.1,
+      );
+    } else {
+      expect(result.body.status).toBe("clarification");
+      expect(
+        (result.body.clarification as { question: string }).question,
+      ).toContain("12 Cedar Street, Ridge Town");
+    }
+    expect(
+      (result.body.destination as { longitude?: number } | undefined)?.longitude,
+    ).not.toBe(10.2);
+  });
+
+  it("keeps the original clarification when GPS geography is unavailable", async () => {
+    const sessionId = await createSession();
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
+    );
+    mockPlanningAndPlaces(
+      millTownTripPlaces([
+        street("Harbor City", 10.2, 20.2),
+        street("Ridge Town", 12.1, 22.1),
+      ]),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockImplementation(
+      async (coordinates) => {
+        if (
+          coordinates.longitude === gpsFix.longitude &&
+          coordinates.latitude === gpsFix.latitude
+        ) {
+          throw new Error("GPS reverse failed");
+        }
+        const area = reverseAreas.get(reverseKey(coordinates));
+        if (!area) {
+          throw new Error(`Unmapped reverse ${reverseKey(coordinates)}`);
+        }
+        return area;
+      },
+    );
+    const reverseFailed = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+    expect(reverseFailed.status).toBe(200);
+    expectWhichCedarClarification(reverseFailed.body);
+
+    const budgetHits: Place[] = [
+      { name: "12 Cedar Street", longitude: 12.1, latitude: 22.1, featureType: "address" },
+      { name: "12 Cedar Street", longitude: 30.1, latitude: 40.2, featureType: "address" },
+      { name: "12 Cedar Street", longitude: 50.1, latitude: 60.1, featureType: "address" },
+      { name: "12 Cedar Street", longitude: 13.1, latitude: 23.1, featureType: "address" },
+      { name: "12 Cedar Street", longitude: 14.1, latitude: 24.1, featureType: "address" },
+      { name: "12 Cedar Street", longitude: 15.1, latitude: 25.1, featureType: "address" },
+      { name: "12 Cedar Street", longitude: 16.1, latitude: 26.1, featureType: "address" },
+      { name: "12 Cedar Street", longitude: 17.1, latitude: 27.1, featureType: "address" },
+    ];
+    const budgetAreas = new Map<string, GeographicArea>([
+      [reverseKey({ longitude: 12.1, latitude: 22.1 }), ridgeArea],
+      [
+        reverseKey({ longitude: 30.1, latitude: 40.2 }),
+        { municipality: "Lakeside", ...coast },
+      ],
+      [
+        reverseKey({ longitude: 50.1, latitude: 60.1 }),
+        {
+          municipality: "Far Town",
+          regionName: "Other Region",
+          countryName: "Exampleland",
+          countryCode: "EX",
+        },
+      ],
+      [
+        reverseKey({ longitude: 13.1, latitude: 23.1 }),
+        { municipality: "Hill Town", ...coast },
+      ],
+      [
+        reverseKey({ longitude: 14.1, latitude: 24.1 }),
+        { municipality: "Bay Town", ...coast },
+      ],
+      [
+        reverseKey({ longitude: 15.1, latitude: 25.1 }),
+        { municipality: "Cove Town", ...coast },
+      ],
+      [
+        reverseKey({ longitude: 16.1, latitude: 26.1 }),
+        { municipality: "Glen Town", ...coast },
+      ],
+      [
+        reverseKey({ longitude: 17.1, latitude: 27.1 }),
+        { municipality: "Park Town", ...coast },
+      ],
+    ]);
+    mockPlanningAndPlaces(millTownTripPlaces(budgetHits));
+    vi.mocked(mapboxAdapter.reverseGeocode).mockImplementation(
+      async (coordinates) => {
+        const area =
+          budgetAreas.get(reverseKey(coordinates)) ??
+          reverseAreas.get(reverseKey(coordinates));
+        if (!area) {
+          throw new Error(`Unmapped reverse ${reverseKey(coordinates)}`);
+        }
+        return area;
+      },
+    );
+    const budgetExhausted = await postPlan(sessionId, {
+      tripRequest: "Drive from Mill Town to 12 Cedar Street",
+      locationOn: true,
+      currentLocation: gpsFix,
+    });
+    expect(budgetExhausted.status).toBe(200);
+    expect(budgetExhausted.body.status).toBe("clarification");
+    expect(budgetExhausted.body).not.toHaveProperty("noActiveMunicipalityMatch");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+  });
 });
