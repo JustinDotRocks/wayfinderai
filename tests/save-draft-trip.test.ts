@@ -318,106 +318,120 @@ describe("save draft trip from a plan", () => {
   }
 
   it("saves a draft trip with query text, constraints, a created event, and a live-plan evaluation row", async () => {
-    modelAdapter.complete.mockImplementation(async () =>
-      JSON.stringify(completePlan()),
-    );
-    const sessionId = await createSession();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 22, 15, 0, 0));
+    try {
+      modelAdapter.complete.mockImplementation(async () =>
+        JSON.stringify(completePlan()),
+      );
+      const sessionId = await createSession();
 
-    const response = await postPlan(sessionId, {
-      tripRequest: CLEAR_REQUEST,
-      startingAddress: "Harbourview Hotel",
-      locationOn: true,
-      currentLocation: gpsFix,
-    });
+      const response = await postPlan(sessionId, {
+        tripRequest: CLEAR_REQUEST,
+        startingAddress: "Harbourview Hotel",
+        locationOn: true,
+        currentLocation: gpsFix,
+      });
 
-    expect(response.status).toBe(200);
-    expect(response.body.status).toBe("planned");
-    expect(response.body.tripId).toEqual(expect.stringMatching(UUID_PATTERN));
-    const tripId = response.body.tripId as string;
+      expect(response.status).toBe(200);
+      expect(response.body.status).toBe("planned");
+      expect(response.body.tripId).toEqual(expect.stringMatching(UUID_PATTERN));
+      const tripId = response.body.tripId as string;
 
-    const trip = await prisma.trip.findUniqueOrThrow({
-      where: { id: tripId },
-      include: {
-        stops: { orderBy: { position: "asc" } },
-        constraints: true,
-        events: true,
-        evaluationEvents: true,
-      },
-    });
+      const trip = await prisma.trip.findUniqueOrThrow({
+        where: { id: tripId },
+        include: {
+          stops: { orderBy: { position: "asc" } },
+          constraints: true,
+          events: true,
+          evaluationEvents: true,
+        },
+      });
 
-    expect(trip.sessionId).toBe(sessionId);
-    expect(trip.status).toBe("draft");
-    expect(trip.originalRequest).toBe(CLEAR_REQUEST);
-    expect(trip.objective).toBe("fastest");
-    expect(trip.feasible).toBeNull();
-    expect(trip.idempotencyKey).toBeNull();
+      expect(trip.sessionId).toBe(sessionId);
+      expect(trip.status).toBe("draft");
+      expect(trip.originalRequest).toBe(CLEAR_REQUEST);
+      expect(trip.objective).toBe("fastest");
+      expect(trip.feasible).toBeNull();
+      expect(trip.idempotencyKey).toBeNull();
 
-    expect(trip.stops.map((stop) => stop.queryText)).toEqual([
-      "downtown",
-      "a grocery store near Harbourview Hotel",
-      "Signal Hill",
-    ]);
-    expect(trip.stops.map((stop) => stop.kind)).toEqual([
-      "origin",
-      "waypoint",
-      "destination",
-    ]);
-    expect(trip.stops.map((stop) => stop.position)).toEqual([0, 1, 2]);
-    expect(trip.stops[0]?.category).toBeNull();
-    expect(trip.stops[1]?.category).toBe("grocery");
-    expect(trip.stops[2]?.category).toBe("landmark");
-    expect(trip.stops.every((stop) => stop.queryText !== "Downtown")).toBe(true);
-    expect(trip.stops.every((stop) => stop.queryText !== "Grocery")).toBe(true);
+      expect(trip.stops.map((stop) => stop.queryText)).toEqual([
+        "downtown",
+        "a grocery store near Harbourview Hotel",
+        "Signal Hill",
+      ]);
+      expect(trip.stops.map((stop) => stop.kind)).toEqual([
+        "origin",
+        "waypoint",
+        "destination",
+      ]);
+      expect(trip.stops.map((stop) => stop.position)).toEqual([0, 1, 2]);
+      expect(trip.stops[0]?.category).toBeNull();
+      expect(trip.stops[1]?.category).toBe("grocery");
+      expect(trip.stops[2]?.category).toBe("landmark");
+      expect(trip.stops.every((stop) => stop.queryText !== "Downtown")).toBe(true);
+      expect(trip.stops.every((stop) => stop.queryText !== "Grocery")).toBe(true);
 
-    expect(trip.constraints).toHaveLength(1);
-    expect(trip.constraints[0]).toMatchObject({
-      type: "arrival_deadline",
-      strength: "must",
-      valueText: "arrive by 4pm",
-      status: "not_verified",
-    });
+      expect(trip.constraints).toHaveLength(1);
+      expect(trip.constraints[0]).toMatchObject({
+        type: "arrival_deadline",
+        strength: "must",
+        valueText: "arrive by 4pm",
+        status: "met",
+      });
+      expect(response.body.constraints).toEqual([
+        {
+          type: "arrival_deadline",
+          strength: "must",
+          valueText: "arrive by 4pm",
+          status: "met",
+        },
+      ]);
 
-    expect(trip.events).toHaveLength(1);
-    expect(trip.events[0]?.type).toBe("created");
-    expect(trip.events[0]?.detailJson).toEqual({ status: "draft" });
-    expect(containsPreciseLocation(trip.events[0]?.detailJson)).toBe(false);
+      expect(trip.events).toHaveLength(1);
+      expect(trip.events[0]?.type).toBe("created");
+      expect(trip.events[0]?.detailJson).toEqual({ status: "draft" });
+      expect(containsPreciseLocation(trip.events[0]?.detailJson)).toBe(false);
 
-    const createdEval = trip.evaluationEvents;
-    expect(createdEval).toHaveLength(1);
-    expect(createdEval[0]?.caseId).toBe("live-plan");
-    expect(createdEval[0]?.outcome).toBe("planned");
-    expect(createdEval[0]?.modelParameters).toEqual({
-      format: { type: "json_object" },
-    });
-    expect(createdEval[0]?.toolCallsJson).toEqual(
-      completePlan().proposedToolCalls,
-    );
-    expect(containsPreciseLocation(createdEval[0])).toBe(false);
-    expect(containsPreciseLocation(trip.evaluationEvents)).toBe(false);
+      const createdEval = trip.evaluationEvents;
+      expect(createdEval).toHaveLength(1);
+      expect(createdEval[0]?.caseId).toBe("live-plan");
+      expect(createdEval[0]?.outcome).toBe("planned");
+      expect(createdEval[0]?.modelParameters).toEqual({
+        format: { type: "json_object" },
+      });
+      expect(createdEval[0]?.toolCallsJson).toEqual(
+        completePlan().proposedToolCalls,
+      );
+      expect(containsPreciseLocation(createdEval[0])).toBe(false);
+      expect(containsPreciseLocation(trip.evaluationEvents)).toBe(false);
 
-    const savedStop = trip.stops.find(
-      (stop) => stop.queryText === "a grocery store near Harbourview Hotel",
-    );
-    expect(savedStop?.queryText).toBe("a grocery store near Harbourview Hotel");
+      const savedStop = trip.stops.find(
+        (stop) => stop.queryText === "a grocery store near Harbourview Hotel",
+      );
+      expect(savedStop?.queryText).toBe("a grocery store near Harbourview Hotel");
 
-    const columns = await prisma.$queryRaw<
-      Array<{ table_name: string; column_name: string }>
-    >`
-      SELECT table_name, column_name
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-        AND table_name IN ('stops', 'trips', 'evaluation_events')
-    `;
-    const stopColumns = columns
-      .filter((column) => column.table_name === "stops")
-      .map((column) => column.column_name);
-    expect(stopColumns).toContain("query_text");
-    expect(stopColumns.some(hasCoordinateColumn)).toBe(false);
-    for (const table of ["trips", "evaluation_events"]) {
-      const tableColumns = columns
-        .filter((column) => column.table_name === table)
+      const columns = await prisma.$queryRaw<
+        Array<{ table_name: string; column_name: string }>
+      >`
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name IN ('stops', 'trips', 'evaluation_events')
+      `;
+      const stopColumns = columns
+        .filter((column) => column.table_name === "stops")
         .map((column) => column.column_name);
-      expect(tableColumns.some(hasCoordinateColumn)).toBe(false);
+      expect(stopColumns).toContain("query_text");
+      expect(stopColumns.some(hasCoordinateColumn)).toBe(false);
+      for (const table of ["trips", "evaluation_events"]) {
+        const tableColumns = columns
+          .filter((column) => column.table_name === table)
+          .map((column) => column.column_name);
+        expect(tableColumns.some(hasCoordinateColumn)).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 

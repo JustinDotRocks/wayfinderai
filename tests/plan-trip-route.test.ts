@@ -643,78 +643,100 @@ describe("POST /api/trips/plan", () => {
   }
 
   it("returns a routed draft for a mocked clear request", async () => {
-    modelAdapter.complete.mockImplementation(async () =>
-      JSON.stringify(completePlan()),
-    );
-    const sessionId = await createSession();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 22, 15, 0, 0));
+    try {
+      modelAdapter.complete.mockImplementation(async () =>
+        JSON.stringify(completePlan()),
+      );
+      const sessionId = await createSession();
 
-    const response = await fetch(`${baseUrl}/api/trips/plan`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: `session_id=${sessionId}`,
-      },
-      body: JSON.stringify({
-        tripRequest:
-          "Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel, and be there by 4pm.",
-        startingAddress: "Harbourview Hotel",
-        locationOn: true,
-        currentLocation: gpsFix,
-      }),
-    });
-    const body: unknown = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(body).toEqual({
-      status: "planned",
-      objective: "fastest",
-      origin: {
-        queryText: "downtown",
-        name: "Downtown",
-        longitude: downtown.longitude,
-        latitude: downtown.latitude,
-      },
-      destination: {
-        queryText: "Signal Hill",
-        name: "Signal Hill",
-        longitude: signalHill.longitude,
-        latitude: signalHill.latitude,
-      },
-      stops: [
-        {
-          queryText: "a grocery store near Harbourview Hotel",
-          name: "Grocery",
-          longitude: grocery.longitude,
-          latitude: grocery.latitude,
-          kind: "waypoint",
+      const response = await fetch(`${baseUrl}/api/trips/plan`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `session_id=${sessionId}`,
         },
-      ],
-      route: {
-        geometry: route.geometry,
-        distanceMeters: 1200,
-        durationSeconds: 180,
-      },
-      tripId: expect.stringMatching(UUID_PATTERN),
-    });
-    expect(JSON.stringify(body)).not.toMatch(
-      /OPENAI_API_KEY|MAPBOX_TOKEN|test-openai-key|test-mapbox-token/,
-    );
-    const history = await sessionHistory(sessionId);
-    expect(history).toHaveLength(1);
-    expect(history[0]?.id).toBe((body as { tripId: string }).tripId);
+        body: JSON.stringify({
+          tripRequest:
+            "Drive from downtown to Signal Hill, stop at a grocery store near Harbourview Hotel, and be there by 4pm.",
+          startingAddress: "Harbourview Hotel",
+          locationOn: true,
+          currentLocation: gpsFix,
+        }),
+      });
+      const body: unknown = await response.json();
 
-    const stopColumns = await prisma.$queryRaw<Array<{ column_name: string }>>`
-      SELECT column_name
-      FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'stops'
-    `;
-    expect(
-      stopColumns.some((column) =>
-        /lat|lng|lon|latitude|longitude|coordinate|geom/i.test(
-          column.column_name,
+      expect(response.status).toBe(200);
+      expect(body).toEqual({
+        status: "planned",
+        objective: "fastest",
+        origin: {
+          queryText: "downtown",
+          name: "Downtown",
+          longitude: downtown.longitude,
+          latitude: downtown.latitude,
+        },
+        destination: {
+          queryText: "Signal Hill",
+          name: "Signal Hill",
+          longitude: signalHill.longitude,
+          latitude: signalHill.latitude,
+        },
+        stops: [
+          {
+            queryText: "a grocery store near Harbourview Hotel",
+            name: "Grocery",
+            longitude: grocery.longitude,
+            latitude: grocery.latitude,
+            kind: "waypoint",
+          },
+        ],
+        route: {
+          geometry: route.geometry,
+          distanceMeters: 1200,
+          durationSeconds: 180,
+        },
+        tripId: expect.stringMatching(UUID_PATTERN),
+        constraints: [
+          {
+            type: "arrival_deadline",
+            strength: "must",
+            valueText: "arrive by 4pm",
+            status: "met",
+          },
+        ],
+      });
+      expect(JSON.stringify(body)).not.toMatch(
+        /OPENAI_API_KEY|MAPBOX_TOKEN|test-openai-key|test-mapbox-token/,
+      );
+      const history = await sessionHistory(sessionId);
+      expect(history).toHaveLength(1);
+      expect(history[0]?.id).toBe((body as { tripId: string }).tripId);
+      expect(history[0]?.constraints).toEqual([
+        expect.objectContaining({
+          type: "arrival_deadline",
+          strength: "must",
+          valueText: "arrive by 4pm",
+          status: "met",
+        }),
+      ]);
+
+      const stopColumns = await prisma.$queryRaw<Array<{ column_name: string }>>`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'stops'
+      `;
+      expect(
+        stopColumns.some((column) =>
+          /lat|lng|lon|latitude|longitude|coordinate|geom/i.test(
+            column.column_name,
+          ),
         ),
-      ),
-    ).toBe(false);
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns clarification and runs no tools for an ambiguous request", async () => {
