@@ -8,6 +8,7 @@ import {
 import {
   applyLocalityRule,
   createReverseLookupSession,
+  isAdministrativeFeature,
   isQualifiedQuery,
   namedPlaceClarification,
   PLAN_REVERSE_BUDGET,
@@ -69,11 +70,21 @@ export async function lookupNamedPlace(
       continue;
     }
 
-    const verification = await verifyPlaceGeography(candidate, reverse, {
-      qualifiers: qualified,
-      locality: Boolean(lookupContext.activeArea?.municipality) && !qualified,
-      queryText,
-    });
+    let verification;
+    try {
+      verification = await verifyPlaceGeography(candidate, reverse, {
+        qualifiers: qualified,
+        locality: Boolean(lookupContext.activeArea?.municipality) && !qualified,
+        queryText,
+      });
+    } catch (error) {
+      if (qualified || isAdministrativeFeature(candidate)) {
+        verifiedPlaces.push(candidate);
+        verifiedExact.push(candidate);
+        continue;
+      }
+      throw error;
+    }
     if (verification.status === "exhausted") {
       exactBudgetExhausted = true;
       unverifiedExact += 1;

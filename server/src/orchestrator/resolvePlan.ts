@@ -522,13 +522,20 @@ async function areaForResolvedPlace(
   place: Place,
   reverse: ReverseLookupSession,
 ): Promise<GeographicArea> {
-  const verification = await verifyPlaceGeography(place, reverse, {
-    locality: true,
-  });
-  if (verification.status === "verified") {
-    return areaFromPlace(verification.place);
+  try {
+    const verification = await verifyPlaceGeography(place, reverse, {
+      locality: true,
+    });
+    if (verification.status === "verified") {
+      return areaFromPlace(verification.place);
+    }
+    return areaFromPlace(place);
+  } catch (error) {
+    if (isAdministrativeFeature(place) || municipalityName(place)) {
+      return areaFromPlace(place);
+    }
+    throw error;
   }
-  return areaFromPlace(place);
 }
 
 function isClarification(
