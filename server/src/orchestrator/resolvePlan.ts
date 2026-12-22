@@ -454,14 +454,14 @@ function decidedWithoutGps(queryText: string, lookup: PlaceChoice): boolean {
   if (lookup.status !== "resolved") {
     return false;
   }
+  if (isAdministrativeFeature(lookup.place)) {
+    return true;
+  }
   const municipality = municipalityName(lookup.place);
   if (!municipality) {
     return false;
   }
-  return (
-    isAdministrativeFeature(lookup.place) ||
-    namesMunicipality(queryText, municipality, [lookup.place])
-  );
+  return namesMunicipality(queryText, municipality, [lookup.place]);
 }
 
 async function fetchNamedPlaces(

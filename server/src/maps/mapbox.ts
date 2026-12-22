@@ -231,32 +231,36 @@ function assignContextFields(
   if (featureType) {
     place.featureType = featureType;
   }
-  if (!isRecord(properties.context)) {
-    return;
+  if (isRecord(properties.context)) {
+    const context = properties.context;
+    assignOptional(place, "regionName", contextField(context.region, "name"));
+    assignOptional(place, "regionCode", contextField(context.region, "region_code"));
+    assignOptional(
+      place,
+      "regionCodeFull",
+      contextField(context.region, "region_code_full"),
+    );
+    assignOptional(place, "countryName", contextField(context.country, "name"));
+    assignOptional(
+      place,
+      "countryCode",
+      contextField(context.country, "country_code"),
+    );
+    assignOptional(place, "placeName", contextField(context.place, "name"));
+    assignOptional(place, "localityName", contextField(context.locality, "name"));
+    assignOptional(
+      place,
+      "neighborhoodName",
+      contextField(context.neighborhood, "name"),
+    );
+    assignOptional(place, "districtName", contextField(context.district, "name"));
   }
-
-  const context = properties.context;
-  assignOptional(place, "regionName", contextField(context.region, "name"));
-  assignOptional(place, "regionCode", contextField(context.region, "region_code"));
-  assignOptional(
-    place,
-    "regionCodeFull",
-    contextField(context.region, "region_code_full"),
-  );
-  assignOptional(place, "countryName", contextField(context.country, "name"));
-  assignOptional(
-    place,
-    "countryCode",
-    contextField(context.country, "country_code"),
-  );
-  assignOptional(place, "placeName", contextField(context.place, "name"));
-  assignOptional(place, "localityName", contextField(context.locality, "name"));
-  assignOptional(
-    place,
-    "neighborhoodName",
-    contextField(context.neighborhood, "name"),
-  );
-  assignOptional(place, "districtName", contextField(context.district, "name"));
+  if (featureType === "place" && !place.placeName) {
+    place.placeName = place.name;
+  }
+  if (featureType === "locality" && !place.localityName && !place.placeName) {
+    place.localityName = place.name;
+  }
 }
 
 function assignCategoryFields(

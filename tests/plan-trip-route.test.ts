@@ -3061,4 +3061,72 @@ describe("POST /api/trips/plan", () => {
     expect(body.status).toBe("planned");
     expect(mapboxAdapter.reverseGeocode).not.toHaveBeenCalled();
   });
+
+  it("does not fail an unqualified remote municipality trip when Search Box hits omit municipality metadata", async () => {
+    const remotePlan = parseTripPlan({
+      objective: "fastest",
+      origin: { queryText: "Toronto", category: null },
+      destination: { queryText: "Niagara Falls", category: null },
+      stops: [],
+      constraints: [],
+      clarification: null,
+      proposedToolCalls: [
+        { name: "geocodePlace", arguments: { queryText: "Toronto" } },
+        { name: "geocodePlace", arguments: { queryText: "Niagara Falls" } },
+        {
+          name: "computeRoute",
+          arguments: { queryTexts: ["Toronto", "Niagara Falls"] },
+        },
+      ],
+    });
+    modelAdapter.complete.mockImplementation(async () =>
+      JSON.stringify(remotePlan),
+    );
+    vi.mocked(mapboxAdapter.reverseGeocode).mockClear();
+    vi.mocked(mapboxAdapter.reverseGeocode).mockRejectedValue(
+      new Error("reverse failed"),
+    );
+    vi.mocked(mapboxAdapter.geocodePlace).mockImplementation(async (query) => {
+      const key = query.trim().toLowerCase();
+      if (key === "toronto") {
+        return [
+          {
+            name: "Toronto",
+            longitude: -79.38,
+            latitude: 43.65,
+            featureType: "place",
+            regionName: "Ontario",
+            countryName: "Canada",
+          },
+        ];
+      }
+      return [
+        {
+          name: "Niagara Falls",
+          longitude: -79.08,
+          latitude: 43.08,
+          featureType: "place",
+          regionName: "Ontario",
+          countryName: "Canada",
+        },
+      ];
+    });
+    const sessionId = await createSession();
+    const response = await fetch(`${baseUrl}/api/trips/plan`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `session_id=${sessionId}`,
+      },
+      body: JSON.stringify({
+        tripRequest: "Drive from Toronto to Niagara Falls",
+        locationOn: true,
+        currentLocation: gpsFix,
+      }),
+    });
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body.status).toBe("planned");
+    expect(mapboxAdapter.reverseGeocode).not.toHaveBeenCalled();
+  });
 });

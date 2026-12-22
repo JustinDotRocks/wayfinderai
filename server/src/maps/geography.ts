@@ -103,7 +103,16 @@ export function areaFromPlace(place: Place): GeographicArea {
 }
 
 export function municipalityName(place: Place): string | undefined {
-  return place.placeName ?? place.localityName;
+  if (place.placeName) {
+    return place.placeName;
+  }
+  if (place.localityName) {
+    return place.localityName;
+  }
+  if (place.featureType === "place" || place.featureType === "locality") {
+    return place.name;
+  }
+  return undefined;
 }
 
 export function isAdministrativeFeature(place: Place): boolean {

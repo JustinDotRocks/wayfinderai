@@ -162,6 +162,112 @@ describe("Mapbox adapter", () => {
     ]);
   });
 
+  it("maps a place feature name into placeName when context.place is absent", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-79.38, 43.65] },
+            properties: {
+              name: "Toronto",
+              feature_type: "place",
+              context: {
+                region: { name: "Ontario" },
+                country: { name: "Canada" },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Toronto")).resolves.toEqual([
+      {
+        name: "Toronto",
+        longitude: -79.38,
+        latitude: 43.65,
+        featureType: "place",
+        placeName: "Toronto",
+        regionName: "Ontario",
+        countryName: "Canada",
+      },
+    ]);
+  });
+
+  it("maps a locality feature name into localityName when no place name is present", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-46.65, 52.95] },
+            properties: {
+              name: "Harbour Locality",
+              feature_type: "locality",
+              context: {
+                region: { name: "Coast Region" },
+                country: { name: "Exampleland" },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Harbour Locality")).resolves.toEqual([
+      {
+        name: "Harbour Locality",
+        longitude: -46.65,
+        latitude: 52.95,
+        featureType: "locality",
+        localityName: "Harbour Locality",
+        regionName: "Coast Region",
+        countryName: "Exampleland",
+      },
+    ]);
+  });
+
+  it("does not copy a locality feature name when a place name is present", async () => {
+    const fetchFn = vi.fn<typeof fetch>(async () =>
+      jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [-46.65, 52.95] },
+            properties: {
+              name: "Harbour Locality",
+              feature_type: "locality",
+              context: {
+                place: { name: "Harbor City" },
+                region: { name: "Coast Region" },
+                country: { name: "Exampleland" },
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const adapter = createAdapter(fetchFn);
+
+    await expect(adapter.geocodePlace("Harbour Locality")).resolves.toEqual([
+      {
+        name: "Harbour Locality",
+        longitude: -46.65,
+        latitude: 52.95,
+        featureType: "locality",
+        placeName: "Harbor City",
+        regionName: "Coast Region",
+        countryName: "Exampleland",
+      },
+    ]);
+  });
+
   it("sends qualified near after the first comma when no trip point exists", async () => {
     const fetchFn = vi.fn<typeof fetch>(async () =>
       jsonResponse({ type: "FeatureCollection", features: [] }),
