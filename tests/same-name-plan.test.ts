@@ -1033,7 +1033,7 @@ describe("POST /api/trips/plan same-name places", () => {
     );
   });
 
-  it("keeps a clarification when the origin municipality has two or more exact hits", async () => {
+  it("collapses overlapping exact street hits in the origin municipality", async () => {
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(namedPlan("Mill Town", "12 Cedar Street")),
     );
@@ -1057,8 +1057,10 @@ describe("POST /api/trips/plan same-name places", () => {
       currentLocation: gpsFix,
     });
     expect(result.status).toBe(200);
-    expectWhichCedarClarification(result.body);
-    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(result.body.status).toBe("planned");
+    expect((result.body.destination as { longitude: number }).longitude).toBe(
+      11.1,
+    );
   });
 
   it("keeps the original clarification when the GPS municipality is not uniquely decisive", async () => {
@@ -1084,11 +1086,13 @@ describe("POST /api/trips/plan same-name places", () => {
     mockPlanningAndPlaces(
       millTownTripPlaces([
         {
-          ...street("Harbor City", 10.2, 20.2),
+          ...townPlace("12 Cedar Street", "Harbor City", 10.2, 20.2),
+          fullAddress: "12 Cedar Street, Harbor City, Coast Region, Exampleland",
           neighborhoodName: "North End",
         },
         {
-          ...street("Harbor City", 10.3, 20.3),
+          ...townPlace("12 Cedar Street", "Harbor City", 10.3, 20.3),
+          fullAddress: "40 Cedar Street, Harbor City, Coast Region, Exampleland",
           neighborhoodName: "South End",
         },
         street("Ridge Town", 12.1, 22.1),

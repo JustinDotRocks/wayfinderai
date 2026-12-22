@@ -50,6 +50,18 @@ describe("planner prompt loader", () => {
     expect(prompt).toMatch(/Do not ask which city, town, municipality, region, province, or state a named place is in/);
   });
 
+  it("covers generic category stops on a clear route and keeps mall and museum clarifications", () => {
+    const prompt = readPlannerV1();
+    expect(prompt).toMatch(/generic category waypoints/i);
+    expect(prompt).toMatch(/searchNearbyPlaces/);
+    expect(prompt).toMatch(/near the origin/i);
+    expect(prompt).toMatch(/stated anchor/i);
+    expect(prompt).toMatch(/`the mall`/);
+    expect(prompt).toMatch(/`the museum`/);
+    expect(prompt).toMatch(/Do not invent a place name/);
+    expect(prompt).not.toMatch(/such as `the museum` or `a coffee shop`/);
+  });
+
   it("rejects an invalid version before reading a file", () => {
     expect(() => loadPlannerPrompt("../planner_v1")).toThrow(PlannerPromptError);
 

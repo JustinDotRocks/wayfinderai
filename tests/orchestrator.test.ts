@@ -44,6 +44,54 @@ function mallClarificationPlan(): TripPlan {
   });
 }
 
+function genericCategoryPlan(): TripPlan {
+  return parseTripPlan({
+    objective: "fastest",
+    origin: {
+      queryText: "Place A",
+      category: null,
+    },
+    destination: {
+      queryText: "Place B",
+      category: "landmark",
+    },
+    stops: [
+      {
+        queryText: "fuel",
+        category: "fuel",
+        plannedDurationMin: null,
+        kind: "waypoint",
+      },
+      {
+        queryText: "a coffee shop",
+        category: "cafe",
+        plannedDurationMin: null,
+        kind: "waypoint",
+      },
+    ],
+    constraints: [],
+    clarification: null,
+    proposedToolCalls: [
+      { name: "geocodePlace", arguments: { queryText: "Place A" } },
+      { name: "geocodePlace", arguments: { queryText: "Place B" } },
+      {
+        name: "searchNearbyPlaces",
+        arguments: { queryText: "fuel", nearQueryText: "Place A" },
+      },
+      {
+        name: "searchNearbyPlaces",
+        arguments: { queryText: "a coffee shop", nearQueryText: "Place A" },
+      },
+      {
+        name: "computeRoute",
+        arguments: {
+          queryTexts: ["Place A", "fuel", "a coffee shop", "Place B"],
+        },
+      },
+    ],
+  });
+}
+
 function createMockAdapter(reply: string): ModelAdapter & {
   complete: ReturnType<typeof vi.fn<ModelAdapter["complete"]>>;
 } {
@@ -122,6 +170,31 @@ describe("planTrip orchestrator", () => {
       locationOn: false,
     });
     expect(adapterInput(adapter)).not.toHaveProperty("startingAddress");
+  });
+
+  it("returns a mocked clear plan for generic category stops on a clear route", async () => {
+    const fixture = genericCategoryPlan();
+    const adapter = createMockAdapter(JSON.stringify(fixture));
+
+    const result = await planTrip(
+      {
+        tripRequest:
+          "Drive from Place A to Place B, stop for fuel and a coffee shop.",
+        locationOn: true,
+      },
+      adapter,
+    );
+
+    expect(result).toEqual({ kind: "plan", plan: fixture });
+    expect(result.kind).toBe("plan");
+    if (result.kind === "plan") {
+      expect(result.plan.clarification).toBeNull();
+      expect(result.plan.stops.map((stop) => stop.queryText)).toEqual([
+        "fuel",
+        "a coffee shop",
+      ]);
+      expect(result.plan.proposedToolCalls).toEqual(fixture.proposedToolCalls);
+    }
   });
 
   it("returns the mall clarification without inventing a place", async () => {
