@@ -111,7 +111,7 @@ These features are built on this branch. Each item is one capability a user can 
 
 - Natural language planning with clarification: The user types a trip request. If a place or constraint is ambiguous, the planner returns a question and options instead of inventing a place. Bare unnamed places such as `the mall` need one clarification. The planner must not invent a mall name for that request.
 
-- Mapbox geocoding and routing: The server looks up named places, nearby category stops, and driving routes through Mapbox. The model does not supply coordinates or places. Origin, destination, and stops stay as the text the user typed or picked.
+- Mapbox geocoding and routing: Mapbox supplies place lookups and routes. The server looks up named places, nearby category stops, and driving routes through Mapbox. The model does not supply coordinates or places. Open drafts display resolved place names. Trip history stores the text the user typed or picked.
 
 - Multi stop route with distance and ETA: A draft trip lists origin, stops, and destination, with total distance, ETA, and per-leg times when legs are present. The map draws the driving route after a successful plan.
 
@@ -154,7 +154,7 @@ Most trip and geo routes require a session. Health does not. `POST /api/session`
 
 Confirmed trips have two movement behaviors.
 
-Live GPS uses real browser location. `watchCurrentLocation` in `client/src/location.ts` calls `navigator.geolocation.watchPosition`. On a confirmed trip, `PlanTripScreen.tsx` reroutes automatically when the live position is more than 100 m off route, with a 10 s cooldown. A live reroute is labeled `Rerouted from your current location`. Live GPS and the simulated drive do not run at the same time.
+Live GPS uses real browser location. `watchCurrentLocation` in `client/src/location.ts` calls `navigator.geolocation.watchPosition`. On a confirmed trip, `PlanTripScreen.tsx` reroutes automatically when the live position is more than 100 m off route, with a 10 s cooldown. A live reroute is labeled `Rerouted from your current location`. Live GPS watching can continue while location is on, and live reroute is paused while the simulated drive is active.
 
 The simulated drive is optional. `client/src/simulatedDrive.ts` and `PlanTripScreen.tsx` provide a simulated drive and off route demo for desktop and demo testing. After a trip is confirmed, the screen can start a simulated drive, simulate going off route, and reroute from the simulated position. This demo uses simulated location, not real GPS. The screen labels it with `Simulated drive: not real GPS`. A simulated reroute is labeled `Rerouted from the simulated position`.
 
