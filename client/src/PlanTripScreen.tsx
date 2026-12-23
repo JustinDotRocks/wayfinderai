@@ -1147,6 +1147,7 @@ export function PlanTripScreen() {
   function updateDraft(next: DraftPlan | null) {
     if ((next?.tripId ?? null) !== currentDraftIdRef.current) {
       driveRunIdRef.current += 1
+      lastLiveRerouteAtRef.current = null
       clearDriveUi()
       setDriveFinished(false)
       setReroutedNotice(null)

@@ -11,6 +11,7 @@ const WATCH_ID = 17
 
 const mapState = vi.hoisted(() => ({
   markers: [] as Array<{ lngLat: [number, number] | null; className?: string }>,
+  fitBoundsCalls: 0,
 }))
 
 vi.mock('mapbox-gl', () => {
@@ -43,7 +44,9 @@ vi.mock('mapbox-gl', () => {
 
     removeLayer() {}
 
-    fitBounds() {}
+    fitBounds() {
+      mapState.fitBoundsCalls += 1
+    }
 
     remove() {}
   }
@@ -186,6 +189,7 @@ describe('Plan a trip live location', () => {
 
   beforeEach(() => {
     mapState.markers = []
+    mapState.fitBoundsCalls = 0
     mockLiveGeolocation()
     fetchMock.mockReset()
     fetchMock.mockImplementation(async (url: string) => {
@@ -248,6 +252,12 @@ describe('Plan a trip live location', () => {
     )
   }
 
+  function planningAreaCalls() {
+    return fetchMock.mock.calls.filter(
+      (call) => call[0] === '/api/geo/planning-area',
+    )
+  }
+
   async function fireWatch(latitude: number, longitude: number) {
     await act(async () => {
       watchState.success?.(geolocationPosition(latitude, longitude))
@@ -276,6 +286,49 @@ describe('Plan a trip live location', () => {
       LIVE_LATITUDE,
     ])
     expect(screen.getByText('Location is on')).toBeInTheDocument()
+  })
+
+  it('keeps the first planning-area lookup after a watchPosition update', async () => {
+    await renderWithLocationOn()
+    await waitFor(() => {
+      expect(planningAreaCalls()).toHaveLength(1)
+    })
+
+    const firstLookup = JSON.parse(String(planningAreaCalls()[0]?.[1]?.body)) as {
+      currentLocation: { latitude: number; longitude: number }
+    }
+    expect(firstLookup.currentLocation).toEqual({
+      latitude: FAKE_LATITUDE,
+      longitude: FAKE_LONGITUDE,
+    })
+
+    await fireWatch(LIVE_LATITUDE, LIVE_LONGITUDE)
+
+    expect(planningAreaCalls()).toHaveLength(1)
+    const lookupAfterMove = JSON.parse(
+      String(planningAreaCalls()[0]?.[1]?.body),
+    ) as {
+      currentLocation: { latitude: number; longitude: number }
+    }
+    expect(lookupAfterMove.currentLocation).toEqual({
+      latitude: FAKE_LATITUDE,
+      longitude: FAKE_LONGITUDE,
+    })
+  })
+
+  it('does not refit the route camera on a live watchPosition update', async () => {
+    await planDraft()
+
+    expect(mapState.fitBoundsCalls).toBeGreaterThan(0)
+    const fitBoundsAfterRoute = mapState.fitBoundsCalls
+
+    await fireWatch(LIVE_LATITUDE, LIVE_LONGITUDE)
+
+    expect(currentLocationMarker()?.lngLat).toEqual([
+      LIVE_LONGITUDE,
+      LIVE_LATITUDE,
+    ])
+    expect(mapState.fitBoundsCalls).toBe(fitBoundsAfterRoute)
   })
 
   it('leaves Location is on after a watch error callback', async () => {
