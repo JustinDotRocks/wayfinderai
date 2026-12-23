@@ -11,7 +11,6 @@ import {
 } from "../db/logEvaluationEvent.js";
 import { saveDraftTrip } from "../db/saveDraftTrip.js";
 import { updateTripConstraintStatuses } from "../db/updateTripConstraintStatuses.js";
-import { updateTripFeasible } from "../db/updateTripFeasible.js";
 import {
   createReverseLookupSession,
   isCurrentLocationQuery,
@@ -257,12 +256,15 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         totalSeconds,
         detourSeconds,
       );
-      const constraints = await updateTripConstraintStatuses(tripId, evaluated);
       const feasible = !evaluated.some(
         (constraint) =>
           constraint.strength === "must" && constraint.status === "not_met",
       );
-      await updateTripFeasible(tripId, feasible);
+      const constraints = await updateTripConstraintStatuses(
+        tripId,
+        evaluated,
+        feasible,
+      );
       const explanation = explainRoute({
         driveSeconds: draft.route.durationSeconds,
         visitSeconds,

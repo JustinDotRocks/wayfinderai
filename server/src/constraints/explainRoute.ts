@@ -1,4 +1,5 @@
 import {
+  isRelativeDeadline,
   parseArrivalDeadline,
   type ConstraintCheckStatus,
 } from "./arrivalDeadline.js";
@@ -11,22 +12,8 @@ export type ExplainRouteConstraint = {
   status: ConstraintCheckStatus;
 };
 
-function normalizeValueText(valueText: string): string {
-  return valueText.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
 function wholeMinutes(seconds: number): number {
   return Math.round(seconds / 60);
-}
-
-function isRelativeDeadline(valueText: string): boolean {
-  const normalized = normalizeValueText(valueText);
-  return (
-    (normalized.startsWith("in ") ||
-      normalized.startsWith("arrive in ") ||
-      normalized.startsWith("within ")) &&
-    parseDurationPhrase(normalized) !== null
-  );
 }
 
 function formatClock(hour: number, minute: number): string {

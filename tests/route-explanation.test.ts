@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import type { MapboxAdapter, Place, Route } from "../server/src/maps/index.ts";
 import type { ModelAdapter } from "../server/src/models/index.ts";
 import type { createApp as CreateApp } from "../server/src/app.ts";
+import { estimateStopDurationMin } from "../server/src/constraints/index.ts";
 import {
   parseTripPlan,
   type TripPlan,
@@ -218,6 +219,14 @@ function createMockMapbox(route: Route = shortRoute): MapboxAdapter {
     computeRoute: vi.fn(async () => route),
   };
 }
+
+describe("stop duration table", () => {
+  it("returns the default 5 for prototype keys", () => {
+    expect(estimateStopDurationMin("constructor")).toBe(5);
+    expect(estimateStopDurationMin("__proto__")).toBe(5);
+    expect(estimateStopDurationMin("toString")).toBe(5);
+  });
+});
 
 describe("route explanation and visit-aware deadlines", () => {
   let prisma: typeof import("../server/src/db/prisma").prisma;

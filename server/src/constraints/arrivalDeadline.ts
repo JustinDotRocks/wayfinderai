@@ -127,7 +127,7 @@ function localSecondsFromMidnight(departAt: Date): number {
   );
 }
 
-function isRelativeDeadline(valueText: string): boolean {
+export function isRelativeDeadline(valueText: string): boolean {
   if (typeof valueText !== "string") {
     return false;
   }
