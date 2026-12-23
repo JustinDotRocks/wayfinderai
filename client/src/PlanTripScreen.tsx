@@ -41,6 +41,11 @@ type DraftRoute = {
   legs?: DraftRouteLeg[]
 }
 
+type AlternativeView = {
+  kind: string
+  label: string
+}
+
 type DraftPlan = {
   tripId: string
   origin: ResolvedPlace
@@ -50,6 +55,7 @@ type DraftPlan = {
   constraints: ConstraintView[]
   explanation?: string
   feasible?: boolean
+  alternatives: AlternativeView[]
 }
 
 type DisplayArea = {
@@ -123,6 +129,28 @@ function isSessionOk(body: unknown): boolean {
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+function parseAlternatives(value: unknown): AlternativeView[] | null {
+  if (!Array.isArray(value)) {
+    return null
+  }
+  const alternatives: AlternativeView[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      return null
+    }
+    if (
+      !('kind' in item) ||
+      typeof item.kind !== 'string' ||
+      !('label' in item) ||
+      typeof item.label !== 'string'
+    ) {
+      return null
+    }
+    alternatives.push({ kind: item.kind, label: item.label })
+  }
+  return alternatives
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -313,6 +341,14 @@ function parsePlanSuccess(
       }
       feasible = body.feasible
     }
+    let alternatives: AlternativeView[] = []
+    if ('alternatives' in body) {
+      const parsedAlternatives = parseAlternatives(body.alternatives)
+      if (parsedAlternatives === null) {
+        return null
+      }
+      alternatives = parsedAlternatives
+    }
     return {
       kind: 'draft',
       draft: {
@@ -322,6 +358,7 @@ function parsePlanSuccess(
         stops,
         route,
         constraints,
+        alternatives,
         ...(explanation !== undefined ? { explanation } : {}),
         ...(feasible !== undefined ? { feasible } : {}),
       },
@@ -947,6 +984,16 @@ export function PlanTripScreen() {
             </ul>
           ) : null}
           <ConstraintsPanel constraints={draft.constraints} />
+          {draft.alternatives.length > 0 ? (
+            <section aria-label="Alternatives">
+              <h2>Alternatives</h2>
+              <ul>
+                {draft.alternatives.map((alternative, index) => (
+                  <li key={`${index}-${alternative.kind}`}>{alternative.label}</li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {confirmed ? (
             <p role="status">Trip confirmed</p>
           ) : (

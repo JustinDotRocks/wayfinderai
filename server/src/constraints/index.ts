@@ -1,5 +1,13 @@
 export {
+  buildAlternatives,
+  type Alternative,
+  type AlternativeConstraint,
+  type AlternativeKind,
+  type AlternativeStop,
+} from "./alternatives.js";
+export {
   checkArrivalDeadline,
+  overrunSeconds,
   parseArrivalDeadline,
   type ConstraintCheckStatus,
   type DeadlineBound,
