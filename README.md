@@ -160,9 +160,9 @@ The simulated drive is optional. `client/src/simulatedDrive.ts` and `PlanTripScr
 
 ## How this was built
 
-What I designed, implemented and verified: Justin to fill in before submission.
+What I designed, implemented and verified: I designed the architecture, security and privacy boundaries, database schema, ticket breakdown, and test scenarios, reviewed every implementation plan and pull request before merging, and manually verified live planning, clarification, constraint trade offs, simulated driving, and live GPS rerouting in the browser.
 
-AI coding tools used: Justin to fill in before submission.
+AI coding tools used: I used Cursor Pro and KanDev to orchestrate AI workflows across small, scoped tickets, with manual plan reviews, code reviews, automated Vitest and Playwright suites, and live browser verification on every change. The app itself calls OpenAI GPT-6 Luna (`gpt-6-luna`) through the Responses API for natural language trip planning.
 
 ## Tests
 
