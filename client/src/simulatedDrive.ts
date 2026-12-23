@@ -25,7 +25,10 @@ function haversineMeters(from: DrivePoint, to: DrivePoint): number {
   return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(haversine)))
 }
 
-function nearestVertexIndex(point: DrivePoint, geometry: DrivePoint[]): number {
+export function nearestVertexIndex(
+  point: DrivePoint,
+  geometry: DrivePoint[],
+): number {
   let nearestIndex = 0
   let nearestDistance = Infinity
   for (let index = 0; index < geometry.length; index += 1) {
