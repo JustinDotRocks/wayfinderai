@@ -799,7 +799,12 @@ describe("lookupNamedPlace optional the and fallback confirmation", () => {
       expect(result.options.join(" ")).toContain("Harbor Observation Deck");
       expect(result.options).toContain("I will type the place name");
     }
-    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+    expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(1, "North Lookout");
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      2,
+      "North Lookout, Harbor City, Coast Region",
+    );
   });
 
   it("never exceeds the reverse budget while offering fallback hits", async () => {
@@ -929,5 +934,370 @@ describe("lookupNamedPlace optional the and fallback confirmation", () => {
     if (result.status === "clarification") {
       expect(result.options).toEqual(["I will type the place name"]);
     }
+  });
+});
+
+const retryGpsFix = { longitude: 10.1, latitude: 20.1 };
+
+const downtownVancouver: Place = {
+  name: "Downtown",
+  longitude: 50.1,
+  latitude: 60.1,
+  featureType: "neighborhood",
+  placeName: "Vancouver",
+  regionName: "Pacific Region",
+  countryName: "Exampleland",
+  countryCode: "EX",
+};
+
+const downtownHarbor: Place = {
+  name: "Downtown",
+  longitude: 10.2,
+  latitude: 20.2,
+  featureType: "neighborhood",
+  placeName: "Harbor City",
+  ...coastContext,
+};
+
+const downtownHarborCity: Place = {
+  name: "Downtown Harbor City",
+  longitude: 10.25,
+  latitude: 20.25,
+  featureType: "neighborhood",
+  placeName: "Harbor City",
+  ...coastContext,
+};
+
+function retryAdapter(
+  geocodePlace: MapboxAdapter["geocodePlace"],
+): MapboxAdapter {
+  return createMockAdapter(geocodePlace);
+}
+
+describe("lookupNamedPlace active-area retry", () => {
+  it("retries downtown with the active municipality and resolves the local hit", async () => {
+    const adapter = retryAdapter(async (query: string) => {
+      if (query === "downtown") {
+        return [downtownVancouver];
+      }
+      if (query === "downtown, Harbor City, Coast Region") {
+        return [downtownHarbor];
+      }
+      return [];
+    });
+
+    await expect(
+      lookupNamedPlace(
+        adapter,
+        "downtown",
+        retryGpsFix,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownHarbor,
+    });
+    expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      1,
+      "downtown",
+      retryGpsFix,
+    );
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      2,
+      "downtown, Harbor City, Coast Region",
+      retryGpsFix,
+    );
+  });
+
+  it("asks between distinct local retry hits instead of the distant first-pass place", async () => {
+    const adapter = retryAdapter(async (query: string) => {
+      if (query === "downtown") {
+        return [downtownVancouver];
+      }
+      if (query === "downtown, Harbor City, Coast Region") {
+        return [downtownHarbor, downtownHarborCity];
+      }
+      return [];
+    });
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "downtown",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toBe('Which place did you mean for "downtown"?');
+      expect(result.options.join(" ")).toContain("Downtown");
+      expect(result.options.join(" ")).toContain("Downtown Harbor City");
+      expect(result.options.join(" ")).not.toContain("Vancouver");
+    }
+    expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the first-pass clarification when the retry finds no local hits", async () => {
+    const adapter = retryAdapter(async (query: string) => {
+      if (query === "downtown, Harbor City, Coast Region") {
+        return [downtownVancouver];
+      }
+      return [downtownVancouver];
+    });
+
+    const firstPassOnly = await lookupNamedPlace(
+      retryAdapter(async () => [downtownVancouver]),
+      "downtown",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    const result = await lookupNamedPlace(
+      adapter,
+      "downtown",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    expect(firstPassOnly.status).toBe("clarification");
+    expect(result).toEqual(firstPassOnly);
+    expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      2,
+      "downtown, Harbor City, Coast Region",
+      retryGpsFix,
+    );
+  });
+
+  it("does not retry a qualified query or a first-pass local resolve", async () => {
+    const qualifiedAdapter = retryAdapter(async () => [downtownVancouver]);
+    await lookupNamedPlace(
+      qualifiedAdapter,
+      "Downtown, Vancouver",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    expect(qualifiedAdapter.geocodePlace).toHaveBeenCalledOnce();
+    expect(qualifiedAdapter.geocodePlace).toHaveBeenCalledWith(
+      "Downtown, Vancouver",
+    );
+
+    const localAdapter = retryAdapter(async () => [downtownHarbor]);
+    await expect(
+      lookupNamedPlace(
+        localAdapter,
+        "downtown",
+        retryGpsFix,
+        lookupContext("Harbor City"),
+      ),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownHarbor,
+    });
+    expect(localAdapter.geocodePlace).toHaveBeenCalledOnce();
+    expect(localAdapter.geocodePlace).toHaveBeenCalledWith(
+      "downtown",
+      retryGpsFix,
+    );
+  });
+
+  it("does not retry when the first call already found two local branches", async () => {
+    const northBranch: Place = {
+      name: "Harbor Cafe",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "poi",
+      fullAddress: "10 North Street, Harbor City, Coast Region, Exampleland",
+      neighborhoodName: "North End",
+      placeName: "Harbor City",
+      ...coastContext,
+    };
+    const southBranch: Place = {
+      name: "Harbor Cafe",
+      longitude: 10.4,
+      latitude: 20.4,
+      featureType: "poi",
+      fullAddress: "20 South Street, Harbor City, Coast Region, Exampleland",
+      neighborhoodName: "South End",
+      placeName: "Harbor City",
+      ...coastContext,
+    };
+    const adapter = retryAdapter(async () => [northBranch, southBranch]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "Harbor Cafe",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toBe(
+        'Which place did you mean for "Harbor Cafe"?',
+      );
+      expect(result.options.join(" ")).toContain("North End");
+      expect(result.options.join(" ")).toContain("South End");
+    }
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+  });
+
+  it("retries from existingPlaces without geocoding the original query again", async () => {
+    const adapter = retryAdapter(async (query: string) => {
+      if (query === "downtown, Harbor City, Coast Region") {
+        return [downtownHarborCity];
+      }
+      return [downtownVancouver];
+    });
+
+    await expect(
+      lookupNamedPlace(adapter, "downtown", retryGpsFix, {
+        ...lookupContext("Harbor City"),
+        existingPlaces: [downtownVancouver],
+      }),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownHarborCity,
+    });
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+    expect(adapter.geocodePlace).toHaveBeenCalledWith(
+      "downtown, Harbor City, Coast Region",
+      retryGpsFix,
+    );
+    expect(adapter.geocodePlace).not.toHaveBeenCalledWith(
+      "downtown",
+      retryGpsFix,
+    );
+  });
+
+  it("does not retry when the query already names the active municipality", async () => {
+    const adapter = retryAdapter(async () => [downtownVancouver]);
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "downtown Harbor City",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    expect(adapter.geocodePlace).toHaveBeenCalledOnce();
+    expect(adapter.geocodePlace).toHaveBeenCalledWith(
+      "downtown Harbor City",
+      retryGpsFix,
+    );
+  });
+
+  it("retries with only the municipality when regionName is absent", async () => {
+    const adapter = retryAdapter(async (query: string) => {
+      if (query === "downtown, Harbor City") {
+        return [downtownHarbor];
+      }
+      return [downtownVancouver];
+    });
+
+    await expect(
+      lookupNamedPlace(adapter, "downtown", retryGpsFix, {
+        reverse: {
+          remaining: () => 8,
+          lookup: async () => ({ status: "ok" as const, area: null }),
+        },
+        activeArea: { municipality: "Harbor City" },
+      }),
+    ).resolves.toMatchObject({
+      status: "resolved",
+      place: downtownHarbor,
+    });
+    expect(adapter.geocodePlace).toHaveBeenNthCalledWith(
+      2,
+      "downtown, Harbor City",
+      retryGpsFix,
+    );
+  });
+
+  it("rejects a retry hit outside the active municipality, including an administrative feature", async () => {
+    const millTownDowntown: Place = {
+      name: "Downtown",
+      longitude: 11.1,
+      latitude: 21.1,
+      featureType: "neighborhood",
+      placeName: "Mill Town",
+      ...coastContext,
+    };
+    const millTownAdmin: Place = {
+      name: "Downtown",
+      longitude: 11.2,
+      latitude: 21.2,
+      featureType: "place",
+      placeName: "Mill Town",
+      ...coastContext,
+    };
+    const neighborAdapter = retryAdapter(async (query: string) => {
+      if (query === "downtown, Harbor City, Coast Region") {
+        return [millTownDowntown];
+      }
+      return [downtownVancouver];
+    });
+    const adminAdapter = retryAdapter(async (query: string) => {
+      if (query === "downtown, Harbor City, Coast Region") {
+        return [millTownAdmin];
+      }
+      return [downtownVancouver];
+    });
+
+    const neighbor = await lookupNamedPlace(
+      neighborAdapter,
+      "downtown",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    const admin = await lookupNamedPlace(
+      adminAdapter,
+      "downtown",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    expect(neighbor.status).toBe("clarification");
+    expect(admin.status).toBe("clarification");
+    if (neighbor.status === "clarification") {
+      expect(neighbor.question).toMatch(/^Please confirm the place/);
+      expect(neighbor.options.join(" ")).toContain("Vancouver");
+      expect(neighbor.options.join(" ")).not.toContain("Mill Town");
+    }
+    if (admin.status === "clarification") {
+      expect(admin.question).toMatch(/^Please confirm the place/);
+      expect(admin.options.join(" ")).toContain("Vancouver");
+    }
+    expect(neighborAdapter.geocodePlace).toHaveBeenCalledTimes(2);
+    expect(adminAdapter.geocodePlace).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a retry hit in the active municipality that is not regionally compatible", async () => {
+    const otherRegionDowntown: Place = {
+      name: "Downtown",
+      longitude: 10.2,
+      latitude: 20.2,
+      featureType: "neighborhood",
+      placeName: "Harbor City",
+      regionName: "Other Region",
+      countryName: "Exampleland",
+      countryCode: "EX",
+    };
+    const adapter = retryAdapter(async (query: string) => {
+      if (query === "downtown, Harbor City, Coast Region") {
+        return [otherRegionDowntown];
+      }
+      return [downtownVancouver];
+    });
+
+    const result = await lookupNamedPlace(
+      adapter,
+      "downtown",
+      retryGpsFix,
+      lookupContext("Harbor City"),
+    );
+    expect(result.status).toBe("clarification");
+    if (result.status === "clarification") {
+      expect(result.question).toMatch(/^Please confirm the place/);
+      expect(result.options.join(" ")).toContain("Vancouver");
+      expect(result.options.join(" ")).not.toContain("Other Region");
+    }
+    expect(adapter.geocodePlace).toHaveBeenCalledTimes(2);
   });
 });
