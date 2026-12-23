@@ -887,7 +887,11 @@ describe("POST /api/trips/plan", () => {
     const body = (await response.json()) as Record<string, unknown>;
 
     expect(response.status).toBe(502);
-    expect(body).toEqual({ error: "Plan request failed" });
+    expect(body).toEqual({
+      error: "Plan request failed",
+      code: "plan_failed",
+      retryable: false,
+    });
     expect(body).not.toHaveProperty("destination");
     expect(JSON.stringify(body)).not.toContain("Hill O Beans");
   });
@@ -1276,7 +1280,11 @@ describe("POST /api/trips/plan", () => {
     const body: unknown = await response.json();
 
     expect(response.status).toBe(502);
-    expect(body).toEqual({ error: "Plan request failed" });
+    expect(body).toEqual({
+      error: "Plan request failed",
+      code: "plan_failed",
+      retryable: false,
+    });
     expect(geocodeFirstArgs(mapboxAdapter)).not.toContain("current location");
   });
 
@@ -2850,7 +2858,7 @@ describe("POST /api/trips/plan", () => {
     expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
   });
 
-  it("returns 502 when Mapbox times out", async () => {
+  it("returns 504 when Mapbox times out", async () => {
     modelAdapter.complete.mockImplementation(async () =>
       JSON.stringify(currentLocationPlan()),
     );
@@ -2873,8 +2881,12 @@ describe("POST /api/trips/plan", () => {
     });
     const body: unknown = await response.json();
 
-    expect(response.status).toBe(502);
-    expect(body).toEqual({ error: "Plan request failed" });
+    expect(response.status).toBe(504);
+    expect(body).toEqual({
+      error: "The map service took too long. Please try again.",
+      code: "maps_timeout",
+      retryable: true,
+    });
   });
 
   it("rejects location on without a GPS fix", async () => {
@@ -3592,7 +3604,11 @@ describe("POST /api/trips/plan", () => {
     });
     const body: unknown = await response.json();
     expect(response.status).toBe(502);
-    expect(body).toEqual({ error: "Plan request failed" });
+    expect(body).toEqual({
+      error: "The map service is unavailable right now. Please try again.",
+      code: "maps_unavailable",
+      retryable: true,
+    });
   });
 
   it("clarifies Signal Hill, NL when reverse returns null and the hit omits region metadata", async () => {
@@ -3690,6 +3706,10 @@ describe("POST /api/trips/plan", () => {
     });
     const body: unknown = await response.json();
     expect(response.status).toBe(502);
-    expect(body).toEqual({ error: "Plan request failed" });
+    expect(body).toEqual({
+      error: "The map service is unavailable right now. Please try again.",
+      code: "maps_unavailable",
+      retryable: true,
+    });
   });
 });

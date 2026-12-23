@@ -25,6 +25,7 @@ import {
   STARTING_ADDRESS_MAX_LENGTH,
   TRIP_REQUEST_MAX_LENGTH,
 } from "../orchestrator/limits.js";
+import { describePlanFailure } from "../orchestrator/planFailure.js";
 import { resolvePlan } from "../orchestrator/resolvePlan.js";
 import type { TripPlan } from "../orchestrator/tripPlanSchema.js";
 
@@ -272,7 +273,8 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         res.status(400).json({ error: "Invalid plan request" });
         return;
       }
-      res.status(502).json({ error: "Plan request failed" });
+      const failure = describePlanFailure(error);
+      res.status(failure.status).json(failure.body);
     }
   });
 
