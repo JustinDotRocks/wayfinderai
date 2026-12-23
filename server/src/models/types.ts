@@ -2,6 +2,7 @@ export type ModelCompleteInput = {
   tripRequest: string;
   startingAddress?: string;
   locationOn: boolean;
+  previousError?: string;
 };
 
 export type ModelAdapterErrorCode = "timeout" | "provider_error" | "invalid_input";
