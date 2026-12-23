@@ -34,11 +34,11 @@ Coordinates go from the browser to the server to Mapbox. `server/src/orchestrato
 
 `server/src/maps/mapbox.ts` calls Mapbox and returns results for the current request. Those results stay in memory for that request.
 
-The app does not persist Mapbox responses, place IDs, names, addresses, or coordinates. `saveDraftTrip.ts`, `tripHistory.ts`, and `prisma/schema.prisma` enforce that. History stores the text the user typed or picked. `client/src/HistoryScreen.tsx` displays `queryText`. History view does not re-geocode and does not show a map.
+The app does not persist Mapbox responses, place IDs, or coordinates. `saveDraftTrip.ts`, `tripHistory.ts`, and `prisma/schema.prisma` enforce that. History stores the text the user typed or picked. `client/src/HistoryScreen.tsx` displays `queryText`. History view does not re-geocode and does not show a map.
 
 A later plan request looks Mapbox up again from query text. The current plan response can include resolved names and coordinates for the open draft. Those values stay in the browser for that draft and for reroute remaining points. They are not written to trip history.
 
-Clarification options can include Mapbox place wording in the HTTP body. A clarification does not save a trip. `server/src/routes/plan.ts` returns the question and options without calling `saveDraftTrip`.
+Clarification options can include Mapbox place wording in the HTTP body. A clarification does not save a trip. `server/src/routes/plan.ts` returns the question and options without calling `saveDraftTrip`. If the user picks a clarification option containing Mapbox place wording, `client/src/PlanTripScreen.tsx` appends it as a `Clarification answer:` line. A later successful plan can store that text in `trips.original_request` through `saveDraftTrip.ts`.
 
 ## Retention and deletion
 
@@ -109,7 +109,7 @@ The injection text was returned as plain data in the clarification option. The p
 
 ## Abuse controls
 
-`server/src/orchestrator/limits.ts` caps trip request length at 2000, starting address at 500, and each planning area field at 120. `server/src/routes/plan.ts` and `planTrip.ts` apply those caps.
+`server/src/orchestrator/limits.ts` caps trip request length at 2000, starting address at 500, and each planning area field at 120. `server/src/routes/plan.ts` enforces all three caps. `server/src/orchestrator/planTrip.ts` enforces the trip request and starting address caps.
 
 `POST /api/trips/plan` is rate limited to 10 requests per 60 seconds in `server/src/app.ts` and `server/src/middleware/rateLimit.ts`. Over the limit the route returns 429, `rate_limited`, and `Retry-After`. The limiter key is the session id, else the IP, else `unknown`. Other routes have no rate limit.
 
