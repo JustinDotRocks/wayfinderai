@@ -4,6 +4,7 @@ import {
   OFF_ROUTE_THRESHOLD_METERS,
   STEP_INTERVAL_MS,
   distanceToRouteMeters,
+  nearestVertexIndex,
   offsetPoint,
   remainingPlaces,
   stopIndices,
@@ -32,6 +33,12 @@ describe('simulated drive helpers', () => {
       6,
     )
     expect(distanceToRouteMeters(origin, [])).toBe(Infinity)
+  })
+
+  it('returns the nearest geometry vertex index', () => {
+    expect(nearestVertexIndex(origin, geometry)).toBe(0)
+    expect(nearestVertexIndex(stop, geometry)).toBe(1)
+    expect(nearestVertexIndex(destination, geometry)).toBe(2)
   })
 
   it('offsets latitude by 500 meters and leaves longitude unchanged', () => {

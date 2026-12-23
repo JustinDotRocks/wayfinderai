@@ -181,6 +181,10 @@ export function TripMap({
   const longitude = currentLocation?.longitude
   const simulatedLatitude = simulatedPosition?.latitude
   const simulatedLongitude = simulatedPosition?.longitude
+  const latitudeRef = useRef(latitude)
+  const longitudeRef = useRef(longitude)
+  latitudeRef.current = latitude
+  longitudeRef.current = longitude
 
   useEffect(() => {
     if (!token || !containerRef.current) {
@@ -280,10 +284,12 @@ export function TripMap({
         removeRoute(map)
         removeStopMarkers(stopMarkerRef.current)
         routeShownRef.current = false
-        if (latitude === undefined || longitude === undefined) {
+        const currentLatitude = latitudeRef.current
+        const currentLongitude = longitudeRef.current
+        if (currentLatitude === undefined || currentLongitude === undefined) {
           map.setCenter(DEFAULT_CENTER)
         } else {
-          map.setCenter([longitude, latitude])
+          map.setCenter([currentLongitude, currentLatitude])
         }
         return
       }
@@ -305,7 +311,7 @@ export function TripMap({
     return () => {
       map.off('load', onLoad)
     }
-  }, [routeGeometry, stopMarkers, latitude, longitude, token, mapEpoch])
+  }, [routeGeometry, stopMarkers, token, mapEpoch])
 
   if (!token) {
     return (
