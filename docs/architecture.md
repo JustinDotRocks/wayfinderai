@@ -39,11 +39,11 @@ One plan request, in code order:
 1. The browser gets or refreshes a session with `POST /api/session`. The httpOnly `session_id` cookie is required later.
 2. If location is on, the browser may call `POST /api/geo/planning-area` for a display municipality and region. That call uses Mapbox reverse geocode with a budget of 1.
 3. The browser posts `POST /api/trips/plan` with `tripRequest`, optional `startingAddress`, `locationOn`, and when location is on, `currentLocation`. Optional `planningArea` is municipality and optional region text.
-4. Express requires a session, applies the plan rate limit, and validates the body with Zod. Trip request max 2000 characters. Starting address max 500. Planning area fields max 120.
+4. Express runs session middleware, then the plan rate limit, then requires a session, then validates the body with Zod. The rate limit can count and 429 a request without a session by IP. Trip request max 2000 characters. Starting address max 500. Planning area fields max 120.
 5. `planTrip` loads the planner prompt, then calls the model adapter with trip text, location flag, and optional starting address. Raw coordinates are not sent to the model.
 6. The adapter calls OpenAI. The orchestrator parses JSON and `tripPlanSchema`. One retry is allowed after bad JSON or a schema miss.
 7. If the model asks for clarification, the route usually returns that question. A city or region question can be bypassed when location, a starting address, or a planning area is already known, and the server then fills geocode and route tool calls.
-8. For a complete plan, `resolvePlan` uses the tool registry and Mapbox adapter. Current location uses the granted GPS fix. Named places go through geographic lookup. Nearby search uses the resolved anchor. The route is computed last from resolved points.
+8. For a complete plan, `resolvePlan` routes proposed `geocodePlace` calls through `lookupNamedPlace` for server-side geographic lookup, and calls `registry.run` for `searchNearbyPlaces` and the final `computeRoute`. Current location uses the granted GPS fix. Nearby search uses the resolved anchor. The route is computed last from resolved points.
 9. On success, Prisma saves a draft trip, stops, constraints, and a created event. Constraint statuses and `feasible` are updated. The response includes resolved places, route, constraints, explanation, visit minutes, and alternatives.
 10. Evaluation logging records latency, model, prompt version, tool calls, and outcome.
 
@@ -56,7 +56,7 @@ After a trip is confirmed, two client drive paths exist:
 
 ## Orchestrator and tool flow
 
-The model does not enter a tool-calling loop. `planTrip` asks the model for one JSON plan. After a valid plan with `clarification` null, the server runs tools.
+The model does not enter a tool-calling loop. `planTrip` asks the model for one JSON plan. After a valid plan with `clarification` null, `resolvePlan` routes proposed `geocodePlace` calls through `lookupNamedPlace` and calls `registry.run` for `searchNearbyPlaces` and the final `computeRoute`.
 
 The loop that does exist is up to 2 model attempts. Attempt 2 includes the previous rejection reason. A model adapter timeout is not retried.
 
@@ -66,7 +66,7 @@ Argument validation: Zod strict objects. Query text is trimmed and non-empty. `c
 
 Three tools:
 
-- `geocodePlace`: input `queryText`. Output Mapbox place list. Rejects `current location`. Named lookup may use proximity and geographic context.
+- `geocodePlace`: registry tool for query-text geocode with optional proximity. Input `queryText`. Output Mapbox place list. Rejects `current location`. Plan resolution does not call this registry tool for proposed `geocodePlace` calls. It uses `lookupNamedPlace` instead.
 - `searchNearbyPlaces`: input `queryText` and `nearQueryText`. Resolves the anchor, searches near it, filters by locality, and returns kept places. An empty kept list becomes a clarification.
 - `computeRoute`: input ordered `queryTexts`. Resolves each query to coordinates from current location, resolved places, or named lookup, then calls Mapbox Directions. Output is distance, duration, geometry, and optional legs.
 
