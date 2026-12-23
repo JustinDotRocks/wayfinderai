@@ -48,6 +48,8 @@ type DraftPlan = {
   stops: ResolvedPlace[]
   route: DraftRoute
   constraints: ConstraintView[]
+  explanation?: string
+  feasible?: boolean
 }
 
 type DisplayArea = {
@@ -297,6 +299,20 @@ function parsePlanSuccess(
       }
       constraints = parsedConstraints
     }
+    let explanation: string | undefined
+    if ('explanation' in body) {
+      if (typeof body.explanation !== 'string') {
+        return null
+      }
+      explanation = body.explanation
+    }
+    let feasible: boolean | undefined
+    if ('feasible' in body) {
+      if (typeof body.feasible !== 'boolean') {
+        return null
+      }
+      feasible = body.feasible
+    }
     return {
       kind: 'draft',
       draft: {
@@ -306,6 +322,8 @@ function parsePlanSuccess(
         stops,
         route,
         constraints,
+        ...(explanation !== undefined ? { explanation } : {}),
+        ...(feasible !== undefined ? { feasible } : {}),
       },
     }
   }
@@ -911,6 +929,12 @@ export function PlanTripScreen() {
           <p className="draft-eta">
             ETA: {formatEta(draft.route.durationSeconds)}
           </p>
+          {typeof draft.explanation === 'string' && draft.explanation !== '' ? (
+            <p className="draft-explanation">{draft.explanation}</p>
+          ) : null}
+          {draft.feasible === false ? (
+            <p role="alert">This trip cannot meet a must constraint.</p>
+          ) : null}
           {draft.route.legs &&
           draft.route.legs.length > 0 &&
           draft.route.legs.length === draftNames.length - 1 ? (

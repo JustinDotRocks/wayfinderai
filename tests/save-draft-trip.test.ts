@@ -352,7 +352,7 @@ describe("save draft trip from a plan", () => {
       expect(trip.status).toBe("draft");
       expect(trip.originalRequest).toBe(CLEAR_REQUEST);
       expect(trip.objective).toBe("fastest");
-      expect(trip.feasible).toBeNull();
+      expect(trip.feasible).toBe(true);
       expect(trip.idempotencyKey).toBeNull();
 
       expect(trip.stops.map((stop) => stop.queryText)).toEqual([

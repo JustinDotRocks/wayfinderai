@@ -706,6 +706,10 @@ describe("POST /api/trips/plan", () => {
             status: "met",
           },
         ],
+        feasible: true,
+        explanation:
+          "Driving takes 3 min and stops add 15 min, 18 min in total. Arrival deadline (by 4 pm): met.",
+        visitMinutes: 15,
       });
       expect(JSON.stringify(body)).not.toMatch(
         /OPENAI_API_KEY|MAPBOX_TOKEN|test-openai-key|test-mapbox-token/,

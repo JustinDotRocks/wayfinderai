@@ -25,9 +25,7 @@ export async function updateTripConstraintStatuses(
       throw new Error("Saved constraint rows did not match the evaluated plan");
     }
     const [row] = unused.splice(index, 1);
-    if (constraint.type === "arrival_deadline") {
-      updates.push({ id: row!.id, status: constraint.status });
-    }
+    updates.push({ id: row!.id, status: constraint.status });
   }
 
   if (unused.length > 0) {

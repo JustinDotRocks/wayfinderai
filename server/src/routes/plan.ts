@@ -1,12 +1,17 @@
 import { Router } from "express";
 import { z } from "zod";
-import { evaluateConstraints } from "../constraints/index.js";
+import {
+  estimateStopDurationMin,
+  evaluateConstraints,
+  explainRoute,
+} from "../constraints/index.js";
 import {
   livePlanConfig,
   logEvaluationEvent,
 } from "../db/logEvaluationEvent.js";
 import { saveDraftTrip } from "../db/saveDraftTrip.js";
 import { updateTripConstraintStatuses } from "../db/updateTripConstraintStatuses.js";
+import { updateTripFeasible } from "../db/updateTripFeasible.js";
 import {
   createReverseLookupSession,
   isCurrentLocationQuery,
@@ -220,14 +225,51 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         originalRequest: parsed.data.tripRequest,
         plan,
       });
-      const constraints = await updateTripConstraintStatuses(
-        tripId,
-        evaluateConstraints(
-          plan.constraints,
-          new Date(),
-          draft.route.durationSeconds,
-        ),
+      const visitSeconds = plan.stops.reduce(
+        (sum, stop) => sum + estimateStopDurationMin(stop.category) * 60,
+        0,
       );
+      const totalSeconds = draft.route.durationSeconds + visitSeconds;
+      let detourSeconds: number | null = null;
+      if (plan.constraints.some((constraint) => constraint.type === "max_detour")) {
+        try {
+          const direct = await mapboxAdapter.computeRoute([
+            {
+              longitude: draft.origin.longitude,
+              latitude: draft.origin.latitude,
+            },
+            {
+              longitude: draft.destination.longitude,
+              latitude: draft.destination.latitude,
+            },
+          ]);
+          detourSeconds = Math.max(
+            0,
+            draft.route.durationSeconds - direct.durationSeconds,
+          );
+        } catch {
+          detourSeconds = null;
+        }
+      }
+      const evaluated = evaluateConstraints(
+        plan.constraints,
+        new Date(),
+        totalSeconds,
+        detourSeconds,
+      );
+      const constraints = await updateTripConstraintStatuses(tripId, evaluated);
+      const feasible = !evaluated.some(
+        (constraint) =>
+          constraint.strength === "must" && constraint.status === "not_met",
+      );
+      await updateTripFeasible(tripId, feasible);
+      const explanation = explainRoute({
+        driveSeconds: draft.route.durationSeconds,
+        visitSeconds,
+        detourSeconds,
+        constraints: evaluated,
+      });
+      const visitMinutes = visitSeconds / 60;
       try {
         await logLivePlan({
           startedAt,
@@ -238,7 +280,14 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
       } catch {
         // Return the saved draft even if evaluation logging fails.
       }
-      res.status(200).json({ ...draft, tripId, constraints });
+      res.status(200).json({
+        ...draft,
+        tripId,
+        constraints,
+        feasible,
+        explanation,
+        visitMinutes,
+      });
     } catch (error) {
       if (error instanceof PlaceClarificationError) {
         try {
