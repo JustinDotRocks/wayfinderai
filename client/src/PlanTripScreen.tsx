@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ConstraintsPanel,
+  parseConstraints,
+  type ConstraintView,
+} from './ConstraintsPanel.tsx'
 import { requestCurrentLocation } from './location.ts'
 import {
   TripMap,
@@ -42,6 +47,7 @@ type DraftPlan = {
   destination: ResolvedPlace
   stops: ResolvedPlace[]
   route: DraftRoute
+  constraints: ConstraintView[]
 }
 
 type DisplayArea = {
@@ -283,9 +289,24 @@ function parsePlanSuccess(
       }
       stops.push(place)
     }
+    let constraints: ConstraintView[] = []
+    if ('constraints' in body) {
+      const parsedConstraints = parseConstraints(body.constraints)
+      if (parsedConstraints === null) {
+        return null
+      }
+      constraints = parsedConstraints
+    }
     return {
       kind: 'draft',
-      draft: { tripId: body.tripId, origin, destination, stops, route },
+      draft: {
+        tripId: body.tripId,
+        origin,
+        destination,
+        stops,
+        route,
+        constraints,
+      },
     }
   }
 
@@ -901,6 +922,7 @@ export function PlanTripScreen() {
               ))}
             </ul>
           ) : null}
+          <ConstraintsPanel constraints={draft.constraints} />
           {confirmed ? (
             <p role="status">Trip confirmed</p>
           ) : (
