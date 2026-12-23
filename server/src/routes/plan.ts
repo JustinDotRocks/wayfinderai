@@ -611,7 +611,7 @@ function completeBypassedPlan(plan: TripPlan): TripPlan {
   };
 }
 
-async function getMapboxAdapter(deps: PlanRouteDeps): Promise<MapboxAdapter> {
+export async function getMapboxAdapter(deps: PlanRouteDeps): Promise<MapboxAdapter> {
   if (deps.mapboxAdapter) {
     return deps.mapboxAdapter;
   }

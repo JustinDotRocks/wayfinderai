@@ -25,6 +25,7 @@ export type StopMarker = RoutePoint & {
 
 type TripMapProps = {
   currentLocation?: CurrentLocation | null
+  simulatedPosition?: CurrentLocation | null
   routeGeometry?: RoutePoint[] | null
   stopMarkers?: StopMarker[] | null
 }
@@ -163,12 +164,14 @@ function drawRoute(
 
 export function TripMap({
   currentLocation = null,
+  simulatedPosition = null,
   routeGeometry = null,
   stopMarkers = null,
 }: TripMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<mapboxgl.Map | null>(null)
   const markerRef = useRef<mapboxgl.Marker | null>(null)
+  const simulatedMarkerRef = useRef<mapboxgl.Marker | null>(null)
   const stopMarkerRef = useRef<mapboxgl.Marker[]>([])
   const routeShownRef = useRef(false)
   const mapLoadedRef = useRef(false)
@@ -176,6 +179,8 @@ export function TripMap({
   const token = import.meta.env.VITE_MAPBOX_PUBLIC_TOKEN
   const latitude = currentLocation?.latitude
   const longitude = currentLocation?.longitude
+  const simulatedLatitude = simulatedPosition?.latitude
+  const simulatedLongitude = simulatedPosition?.longitude
 
   useEffect(() => {
     if (!token || !containerRef.current) {
@@ -202,6 +207,8 @@ export function TripMap({
       removeStopMarkers(stopMarkerRef.current)
       markerRef.current?.remove()
       markerRef.current = null
+      simulatedMarkerRef.current?.remove()
+      simulatedMarkerRef.current = null
       routeShownRef.current = false
       mapLoadedRef.current = false
       removeRoute(map)
@@ -236,6 +243,31 @@ export function TripMap({
 
     markerRef.current = new mapboxgl.Marker().setLngLat(lngLat).addTo(map)
   }, [latitude, longitude, token, mapEpoch])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) {
+      return
+    }
+
+    if (simulatedLatitude === undefined || simulatedLongitude === undefined) {
+      simulatedMarkerRef.current?.remove()
+      simulatedMarkerRef.current = null
+      return
+    }
+
+    const lngLat: [number, number] = [simulatedLongitude, simulatedLatitude]
+    if (simulatedMarkerRef.current) {
+      simulatedMarkerRef.current.setLngLat(lngLat)
+      return
+    }
+
+    simulatedMarkerRef.current = new mapboxgl.Marker({
+      className: 'simulated-marker',
+    })
+      .setLngLat(lngLat)
+      .addTo(map)
+  }, [simulatedLatitude, simulatedLongitude, token, mapEpoch])
 
   useEffect(() => {
     const map = mapRef.current

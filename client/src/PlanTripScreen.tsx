@@ -6,6 +6,15 @@ import {
 } from './ConstraintsPanel.tsx'
 import { requestCurrentLocation } from './location.ts'
 import {
+  OFF_ROUTE_OFFSET_METERS,
+  OFF_ROUTE_THRESHOLD_METERS,
+  STEP_INTERVAL_MS,
+  distanceToRouteMeters,
+  offsetPoint,
+  remainingPlaces,
+  stopIndices,
+} from './simulatedDrive.ts'
+import {
   TripMap,
   type CurrentLocation,
   type RoutePoint,
@@ -66,6 +75,7 @@ type DisplayArea = {
 
 const PLAN_REQUEST_FAILED = 'Plan request failed'
 const CONFIRM_TRIP_FAILED = 'Could not confirm the trip'
+const REROUTE_TRIP_FAILED = 'Could not reroute the trip'
 
 type PlanError = {
   message: string
@@ -502,6 +512,34 @@ async function confirmErrorFromResponse(response: Response): Promise<PlanError> 
   }
 }
 
+function rerouteErrorFromBody(body: unknown): PlanError {
+  if (
+    body &&
+    typeof body === 'object' &&
+    'error' in body &&
+    typeof body.error === 'string'
+  ) {
+    return { message: body.error, retryable: false }
+  }
+  return { message: REROUTE_TRIP_FAILED, retryable: false }
+}
+
+async function rerouteErrorFromResponse(response: Response): Promise<PlanError> {
+  try {
+    return rerouteErrorFromBody(await response.json())
+  } catch {
+    return { message: REROUTE_TRIP_FAILED, retryable: false }
+  }
+}
+
+function drivePlaces(draft: DraftPlan): ResolvedPlace[] {
+  return [...draft.stops, draft.destination]
+}
+
+function vertexPosition(point: RoutePoint): CurrentLocation {
+  return { latitude: point.latitude, longitude: point.longitude }
+}
+
 async function createSession(): Promise<boolean> {
   try {
     const sessionResponse = await fetch('/api/session', {
@@ -534,8 +572,22 @@ export function PlanTripScreen() {
   const [draft, setDraft] = useState<DraftPlan | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [driving, setDriving] = useState(false)
+  const [simulatedPosition, setSimulatedPosition] =
+    useState<CurrentLocation | null>(null)
+  const [driveFinished, setDriveFinished] = useState(false)
+  const [reroutedNotice, setReroutedNotice] = useState(false)
+  const [rerouting, setRerouting] = useState(false)
   const currentDraftIdRef = useRef<string | null>(null)
   const confirmingRef = useRef(false)
+  const driveRunIdRef = useRef(0)
+  const reroutingRef = useRef(false)
+  const drivingRef = useRef(false)
+  const driveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const currentIndexRef = useRef(0)
+  const simulatedPositionRef = useRef<CurrentLocation | null>(null)
+  const draftRef = useRef<DraftPlan | null>(null)
+  const stopIndicesRef = useRef<number[]>([])
   const [city, setCity] = useState('')
   const [region, setRegion] = useState('')
   const [userChangedArea, setUserChangedArea] = useState(false)
@@ -545,6 +597,20 @@ export function PlanTripScreen() {
   const [gpsDisplayRequestId, setGpsDisplayRequestId] = useState(0)
   const userChangedAreaRef = useRef(false)
   const gpsLookupStartedRef = useRef(false)
+
+  useEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+
+  useEffect(() => {
+    return () => {
+      driveRunIdRef.current += 1
+      if (driveTimerRef.current !== null) {
+        clearInterval(driveTimerRef.current)
+        driveTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -681,8 +747,253 @@ export function PlanTripScreen() {
     }
   }
 
+  function clearDriveTimer() {
+    if (driveTimerRef.current !== null) {
+      clearInterval(driveTimerRef.current)
+      driveTimerRef.current = null
+    }
+  }
+
+  function clearDriveUi() {
+    clearDriveTimer()
+    drivingRef.current = false
+    reroutingRef.current = false
+    simulatedPositionRef.current = null
+    setDriving(false)
+    setSimulatedPosition(null)
+    setRerouting(false)
+  }
+
+  function stopSimulatedDrive() {
+    driveRunIdRef.current += 1
+    clearDriveUi()
+    setDriveFinished(false)
+    setReroutedNotice(false)
+  }
+
+  function finishSimulatedDrive() {
+    clearDriveUi()
+    setDriveFinished(true)
+    setReroutedNotice(false)
+  }
+
+  function startDriveTimer() {
+    clearDriveTimer()
+    driveTimerRef.current = setInterval(() => {
+      tickSimulatedDrive()
+    }, STEP_INTERVAL_MS)
+  }
+
+  function applySimulatedPosition(position: CurrentLocation) {
+    simulatedPositionRef.current = position
+    setSimulatedPosition(position)
+  }
+
+  function checkOffRoute() {
+    const currentDraft = draftRef.current
+    const position = simulatedPositionRef.current
+    if (!drivingRef.current || !currentDraft || !position) {
+      return
+    }
+    if (
+      distanceToRouteMeters(position, currentDraft.route.geometry) >
+      OFF_ROUTE_THRESHOLD_METERS
+    ) {
+      void rerouteFromSimulatedPosition()
+    }
+  }
+
+  function tickSimulatedDrive() {
+    if (!drivingRef.current || reroutingRef.current) {
+      return
+    }
+    const currentDraft = draftRef.current
+    if (!currentDraft) {
+      return
+    }
+    const geometry = currentDraft.route.geometry
+    if (currentIndexRef.current >= geometry.length - 1) {
+      finishSimulatedDrive()
+      return
+    }
+    const nextIndex = currentIndexRef.current + 1
+    const vertex = geometry[nextIndex]
+    if (!vertex) {
+      finishSimulatedDrive()
+      return
+    }
+    currentIndexRef.current = nextIndex
+    applySimulatedPosition(vertexPosition(vertex))
+    checkOffRoute()
+  }
+
+  async function rerouteFromSimulatedPosition() {
+    if (reroutingRef.current) {
+      return
+    }
+    const currentDraft = draftRef.current
+    const position = simulatedPositionRef.current
+    if (!currentDraft || !position) {
+      return
+    }
+
+    clearDriveTimer()
+    reroutingRef.current = true
+    setRerouting(true)
+    const runId = driveRunIdRef.current
+    const remaining = remainingPlaces(
+      currentIndexRef.current,
+      stopIndicesRef.current,
+      drivePlaces(currentDraft),
+    ).map((place) => ({
+      latitude: place.latitude,
+      longitude: place.longitude,
+    }))
+
+    try {
+      let rerouteResponse: Response
+      try {
+        rerouteResponse = await fetch(
+          `/api/trips/${currentDraft.tripId}/reroute`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              currentLocation: {
+                latitude: position.latitude,
+                longitude: position.longitude,
+              },
+              remaining,
+            }),
+          },
+        )
+      } catch {
+        if (driveRunIdRef.current !== runId) {
+          return
+        }
+        setError({ message: REROUTE_TRIP_FAILED, retryable: false })
+        clearDriveUi()
+        setDriveFinished(false)
+        setReroutedNotice(false)
+        return
+      }
+
+      if (driveRunIdRef.current !== runId) {
+        return
+      }
+
+      if (!rerouteResponse.ok) {
+        const rerouteError = await rerouteErrorFromResponse(rerouteResponse)
+        if (driveRunIdRef.current !== runId) {
+          return
+        }
+        setError(rerouteError)
+        clearDriveUi()
+        setDriveFinished(false)
+        setReroutedNotice(false)
+        return
+      }
+
+      let rerouteBody: unknown
+      try {
+        rerouteBody = await rerouteResponse.json()
+      } catch {
+        if (driveRunIdRef.current !== runId) {
+          return
+        }
+        setError({ message: REROUTE_TRIP_FAILED, retryable: false })
+        clearDriveUi()
+        setDriveFinished(false)
+        setReroutedNotice(false)
+        return
+      }
+
+      if (driveRunIdRef.current !== runId) {
+        return
+      }
+
+      const route =
+        rerouteBody &&
+        typeof rerouteBody === 'object' &&
+        'route' in rerouteBody
+          ? parseRoute(rerouteBody.route)
+          : null
+      const firstVertex = route?.geometry[0]
+      if (!route || !firstVertex) {
+        setError({ message: REROUTE_TRIP_FAILED, retryable: false })
+        clearDriveUi()
+        setDriveFinished(false)
+        setReroutedNotice(false)
+        return
+      }
+
+      const nextDraft = { ...currentDraft, route }
+      draftRef.current = nextDraft
+      setDraft(nextDraft)
+      stopIndicesRef.current = stopIndices(route.geometry, drivePlaces(nextDraft))
+      currentIndexRef.current = 0
+      applySimulatedPosition(vertexPosition(firstVertex))
+      setReroutedNotice(true)
+      reroutingRef.current = false
+      setRerouting(false)
+      startDriveTimer()
+    } finally {
+      if (driveRunIdRef.current === runId) {
+        reroutingRef.current = false
+        setRerouting(false)
+      }
+    }
+  }
+
+  function startSimulatedDrive() {
+    const currentDraft = draftRef.current
+    if (!confirmed || !currentDraft) {
+      return
+    }
+    const firstVertex = currentDraft.route.geometry[0]
+    if (!firstVertex) {
+      return
+    }
+    driveRunIdRef.current += 1
+    clearDriveTimer()
+    stopIndicesRef.current = stopIndices(
+      currentDraft.route.geometry,
+      drivePlaces(currentDraft),
+    )
+    currentIndexRef.current = 0
+    drivingRef.current = true
+    reroutingRef.current = false
+    setDriving(true)
+    setDriveFinished(false)
+    setReroutedNotice(false)
+    setRerouting(false)
+    setError(null)
+    applySimulatedPosition(vertexPosition(firstVertex))
+    startDriveTimer()
+  }
+
+  function simulateGoingOffRoute() {
+    if (reroutingRef.current) {
+      return
+    }
+    const position = simulatedPositionRef.current
+    if (!drivingRef.current || !position) {
+      return
+    }
+    applySimulatedPosition(offsetPoint(position, OFF_ROUTE_OFFSET_METERS))
+    checkOffRoute()
+  }
+
   function updateDraft(next: DraftPlan | null) {
+    if ((next?.tripId ?? null) !== currentDraftIdRef.current) {
+      driveRunIdRef.current += 1
+      clearDriveUi()
+      setDriveFinished(false)
+      setReroutedNotice(false)
+    }
     currentDraftIdRef.current = next?.tripId ?? null
+    draftRef.current = next
     setDraft(next)
   }
 
@@ -995,7 +1306,34 @@ export function PlanTripScreen() {
             </section>
           ) : null}
           {confirmed ? (
-            <p role="status">Trip confirmed</p>
+            <>
+              <p role="status">Trip confirmed</p>
+              {driving ? (
+                <>
+                  <p className="simulated-drive-status">
+                    Simulated drive: not real GPS
+                  </p>
+                  <button type="button" onClick={stopSimulatedDrive}>
+                    Stop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={simulateGoingOffRoute}
+                    disabled={rerouting}
+                  >
+                    Simulate going off route
+                  </button>
+                </>
+              ) : (
+                <button type="button" onClick={startSimulatedDrive}>
+                  Start simulated drive
+                </button>
+              )}
+              {driveFinished ? <p>Simulated drive finished</p> : null}
+              {reroutedNotice ? (
+                <p>Rerouted from the simulated position</p>
+              ) : null}
+            </>
           ) : (
             <>
               <button
@@ -1016,6 +1354,7 @@ export function PlanTripScreen() {
       ) : null}
       <TripMap
         currentLocation={currentLocation}
+        simulatedPosition={simulatedPosition}
         routeGeometry={draft?.route.geometry ?? null}
         stopMarkers={stopMarkers}
       />

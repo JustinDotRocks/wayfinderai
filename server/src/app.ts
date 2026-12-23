@@ -4,6 +4,7 @@ import { sessionMiddleware } from "./middleware/session.js";
 import { healthRouter } from "./routes/health.js";
 import { createGeoRouter } from "./routes/geo.js";
 import { createPlanRouter, type PlanRouteDeps } from "./routes/plan.js";
+import { createRerouteRouter } from "./routes/reroute.js";
 import { sessionRouter } from "./routes/session.js";
 import { tripsRouter } from "./routes/trips.js";
 
@@ -23,6 +24,7 @@ export function createApp(deps: CreateAppDeps = {}) {
     createRateLimit(deps.planRateLimit ?? { limit: 10, windowMs: 60000 }),
   );
   app.use(createPlanRouter(deps));
+  app.use(createRerouteRouter(deps));
   app.use(tripsRouter);
   return app;
 }
