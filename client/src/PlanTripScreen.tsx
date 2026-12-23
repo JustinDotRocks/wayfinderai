@@ -458,6 +458,8 @@ export function PlanTripScreen() {
   const [draft, setDraft] = useState<DraftPlan | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const currentDraftIdRef = useRef<string | null>(null)
+  const confirmingRef = useRef(false)
   const [city, setCity] = useState('')
   const [region, setRegion] = useState('')
   const [userChangedArea, setUserChangedArea] = useState(false)
@@ -562,7 +564,8 @@ export function PlanTripScreen() {
   const showStartingAddress = locationView.kind === 'off'
   const currentLocation =
     locationView.kind === 'on' ? locationView.location : null
-  const planDisabled = locationView.kind === 'checking' || planning
+  const planDisabled =
+    locationView.kind === 'checking' || planning || confirming
   const stopMarkers = useMemo(
     () => (draft ? draftStopMarkers(draft) : null),
     [draft],
@@ -602,8 +605,13 @@ export function PlanTripScreen() {
     }
   }
 
+  function updateDraft(next: DraftPlan | null) {
+    currentDraftIdRef.current = next?.tripId ?? null
+    setDraft(next)
+  }
+
   async function sendPlan(answers: string[], pendingOption: string | null) {
-    setDraft(null)
+    updateDraft(null)
     setConfirmed(false)
     setError(null)
 
@@ -713,7 +721,7 @@ export function PlanTripScreen() {
       setClarification(null)
       setClarificationAnswers([])
       setPendingAnswer(null)
-      setDraft(parsed.draft)
+      updateDraft(parsed.draft)
     } finally {
       setPlanning(false)
     }
@@ -731,36 +739,49 @@ export function PlanTripScreen() {
   }
 
   async function confirmDraft() {
-    if (!draft || confirming) {
+    if (!draft || confirmingRef.current) {
       return
     }
+    const tripId = draft.tripId
+    confirmingRef.current = true
     setConfirming(true)
     setError(null)
     try {
       let confirmResponse: Response
       try {
-        confirmResponse = await fetch(`/api/trips/${draft.tripId}/confirm`, {
+        confirmResponse = await fetch(`/api/trips/${tripId}/confirm`, {
           method: 'POST',
           credentials: 'include',
         })
       } catch {
+        if (currentDraftIdRef.current !== tripId) {
+          return
+        }
         setError({ message: CONFIRM_TRIP_FAILED, retryable: false })
         return
       }
 
       if (!confirmResponse.ok) {
-        setError(await confirmErrorFromResponse(confirmResponse))
+        const confirmError = await confirmErrorFromResponse(confirmResponse)
+        if (currentDraftIdRef.current !== tripId) {
+          return
+        }
+        setError(confirmError)
         return
       }
 
+      if (currentDraftIdRef.current !== tripId) {
+        return
+      }
       setConfirmed(true)
     } finally {
+      confirmingRef.current = false
       setConfirming(false)
     }
   }
 
   function changeDraft() {
-    setDraft(null)
+    updateDraft(null)
     setConfirmed(false)
     setError(null)
     const requestField = document.getElementById('trip-request')
@@ -893,7 +914,7 @@ export function PlanTripScreen() {
               >
                 Confirm
               </button>
-              <button type="button" onClick={changeDraft}>
+              <button type="button" onClick={changeDraft} disabled={confirming}>
                 Change
               </button>
             </>

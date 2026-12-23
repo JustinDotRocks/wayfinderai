@@ -29,6 +29,12 @@ export async function confirmTripForSession(
       data: { status: "confirmed" },
     });
     if (updated.count === 0) {
+      const latest = await tx.trip.findFirst({
+        where: { id: tripId, sessionId },
+      });
+      if (latest?.status === "confirmed") {
+        return "already_confirmed";
+      }
       return "not_confirmable";
     }
 

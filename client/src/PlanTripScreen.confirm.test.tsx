@@ -117,6 +117,22 @@ const plannedDraft = {
   },
 }
 
+const secondDraft = {
+  status: 'planned',
+  tripId: 'trip-2',
+  origin: { name: 'North Pier', latitude: 12.2, longitude: 30.1 },
+  destination: { name: 'South Dock', latitude: 12.9, longitude: 30.8 },
+  stops: [],
+  route: {
+    geometry: [
+      { longitude: 30.1, latitude: 12.2 },
+      { longitude: 30.8, latitude: 12.9 },
+    ],
+    distanceMeters: 2500,
+    durationSeconds: 240,
+  },
+}
+
 describe('Plan a trip confirm', () => {
   const fetchMock = vi.fn()
   const originalFetch = globalThis.fetch
@@ -256,5 +272,73 @@ describe('Plan a trip confirm', () => {
         String(call[0]).includes('/confirm'),
       ),
     ).toBe(false)
+  })
+
+  it('ignores a stale confirm response after a newer draft is planned', async () => {
+    let resolveConfirm: ((value: unknown) => void) | undefined
+    let planCount = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/trips/trip-1/confirm') {
+        return await new Promise((resolve) => {
+          resolveConfirm = resolve
+        })
+      }
+      planCount += 1
+      return jsonResponse(200, planCount === 1 ? plannedDraft : secondDraft)
+    })
+
+    await planDraft('A walk with one stop')
+    typeTripRequest('A different walk')
+
+    const confirmButton = screen.getByRole('button', { name: 'Confirm' })
+    const planButton = screen.getByRole('button', { name: 'Plan' })
+    confirmButton.click()
+    planButton.click()
+
+    await waitFor(() => {
+      expect(screen.getByText('North Pier')).toBeInTheDocument()
+    })
+
+    resolveConfirm?.(jsonResponse(200, { id: 'trip-1', status: 'confirmed' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
+    })
+    expect(screen.queryByText('Trip confirmed')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Change' })).toBeInTheDocument()
+    expect(screen.getByText('North Pier')).toBeInTheDocument()
+  })
+
+  it('sends only one confirm POST when Confirm is double-clicked', async () => {
+    let resolveConfirm: ((value: unknown) => void) | undefined
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/trips/trip-1/confirm') {
+        return await new Promise((resolve) => {
+          resolveConfirm = resolve
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
+
+    await planDraft('A walk with one stop')
+    const confirmButton = screen.getByRole('button', { name: 'Confirm' })
+    confirmButton.click()
+    confirmButton.click()
+
+    expect(
+      fetchMock.mock.calls.filter(
+        (call) => call[0] === '/api/trips/trip-1/confirm',
+      ),
+    ).toHaveLength(1)
+
+    resolveConfirm?.(jsonResponse(200, { id: 'trip-1', status: 'confirmed' }))
+    expect(await screen.findByText('Trip confirmed')).toBeInTheDocument()
   })
 })
