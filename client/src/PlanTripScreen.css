@@ -65,6 +65,11 @@
 }
 
 .draft-distance,
-.draft-eta {
+.draft-eta,
+.simulated-drive-status {
   margin: 0;
+}
+
+.simulated-marker {
+  filter: hue-rotate(140deg);
 }
