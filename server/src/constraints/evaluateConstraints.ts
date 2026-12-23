@@ -2,6 +2,7 @@ import {
   checkArrivalDeadline,
   type ConstraintCheckStatus,
 } from "./arrivalDeadline.js";
+import { checkMaxDetour } from "./maxDetour.js";
 
 export type ConstraintInput = {
   type: string;
@@ -17,6 +18,7 @@ export function evaluateConstraints(
   constraints: ConstraintInput[],
   departAt: Date,
   durationSeconds: number,
+  detourSeconds?: number | null,
 ): EvaluatedConstraint[] {
   return constraints.map((constraint) => ({
     type: constraint.type,
@@ -29,6 +31,11 @@ export function evaluateConstraints(
             departAt,
             durationSeconds,
           })
-        : "not_verified",
+        : constraint.type === "max_detour"
+          ? checkMaxDetour({
+              valueText: constraint.valueText,
+              detourSeconds: detourSeconds ?? null,
+            })
+          : "not_verified",
   }));
 }

@@ -1,3 +1,5 @@
+import { parseDurationPhrase } from "./durationPhrase.js";
+
 export type ConstraintCheckStatus = "met" | "not_met" | "not_verified";
 
 export type DeadlineBound = "by" | "before";
@@ -125,11 +127,36 @@ function localSecondsFromMidnight(departAt: Date): number {
   );
 }
 
+export function isRelativeDeadline(valueText: string): boolean {
+  if (typeof valueText !== "string") {
+    return false;
+  }
+  const normalized = normalizeValueText(valueText);
+  return (
+    (normalized.startsWith("in ") ||
+      normalized.startsWith("arrive in ") ||
+      normalized.startsWith("within ")) &&
+    parseDurationPhrase(normalized) !== null
+  );
+}
+
 export function checkArrivalDeadline(input: {
   valueText: string;
   departAt: Date;
   durationSeconds: number;
 }): ConstraintCheckStatus {
+  if (isRelativeDeadline(input.valueText)) {
+    const limitSeconds = parseDurationPhrase(input.valueText);
+    if (
+      limitSeconds === null ||
+      !Number.isFinite(input.durationSeconds) ||
+      input.durationSeconds < 0
+    ) {
+      return "not_verified";
+    }
+    return input.durationSeconds <= limitSeconds ? "met" : "not_met";
+  }
+
   const parsed = parseArrivalDeadline(input.valueText);
   if (parsed === null) {
     return "not_verified";

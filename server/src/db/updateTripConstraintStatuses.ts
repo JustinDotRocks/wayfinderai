@@ -4,6 +4,7 @@ import { prisma } from "./prisma.js";
 export async function updateTripConstraintStatuses(
   tripId: string,
   evaluated: EvaluatedConstraint[],
+  feasible: boolean,
 ): Promise<EvaluatedConstraint[]> {
   const rows = await prisma.tripConstraint.findMany({
     where: { tripId },
@@ -25,25 +26,25 @@ export async function updateTripConstraintStatuses(
       throw new Error("Saved constraint rows did not match the evaluated plan");
     }
     const [row] = unused.splice(index, 1);
-    if (constraint.type === "arrival_deadline") {
-      updates.push({ id: row!.id, status: constraint.status });
-    }
+    updates.push({ id: row!.id, status: constraint.status });
   }
 
   if (unused.length > 0) {
     throw new Error("Saved constraint rows did not match the evaluated plan");
   }
 
-  if (updates.length > 0) {
-    await prisma.$transaction(
-      updates.map((update) =>
-        prisma.tripConstraint.update({
-          where: { id: update.id },
-          data: { status: update.status },
-        }),
-      ),
-    );
-  }
+  await prisma.$transaction([
+    ...updates.map((update) =>
+      prisma.tripConstraint.update({
+        where: { id: update.id },
+        data: { status: update.status },
+      }),
+    ),
+    prisma.trip.update({
+      where: { id: tripId },
+      data: { feasible },
+    }),
+  ]);
 
   return evaluated;
 }
