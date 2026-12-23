@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { confirmTripForSession } from "../db/confirmTrip.js";
 import {
   deleteTripForSession,
   deleteTripsForSession,
@@ -75,4 +76,29 @@ tripsRouter.delete("/api/trips/:id", async (req, res) => {
   }
 
   res.status(204).end();
+});
+
+tripsRouter.post("/api/trips/:id/confirm", async (req, res) => {
+  if (!req.sessionId) {
+    res.status(401).json({ error: "Session required" });
+    return;
+  }
+
+  const parsed = tripIdSchema.safeParse(readTripId(req.params.id));
+  if (!parsed.success) {
+    res.status(404).json({ error: "Trip not found" });
+    return;
+  }
+
+  const result = await confirmTripForSession(req.sessionId, parsed.data);
+  if (result === "confirmed" || result === "already_confirmed") {
+    res.status(200).json({ id: parsed.data, status: "confirmed" });
+    return;
+  }
+  if (result === "not_found") {
+    res.status(404).json({ error: "Trip not found" });
+    return;
+  }
+
+  res.status(409).json({ error: "Trip cannot be confirmed" });
 });

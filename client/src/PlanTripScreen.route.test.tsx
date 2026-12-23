@@ -225,6 +225,7 @@ const routeGeometry = [
 
 const plannedDraft = {
   status: 'planned',
+  tripId: 'trip-1',
   origin: { name: 'Harbor Cafe', latitude: 10.5, longitude: 20.25 },
   destination: { name: 'River Park', latitude: 11.1, longitude: 21.2 },
   stops: [{ name: 'City Library', latitude: 10.7, longitude: 20.4 }],
@@ -242,6 +243,7 @@ const secondGeometry = [
 
 const secondDraft = {
   status: 'planned',
+  tripId: 'trip-2',
   origin: { name: 'North Pier', latitude: 12.2, longitude: 30.1 },
   destination: { name: 'South Dock', latitude: 12.9, longitude: 30.8 },
   stops: [],
