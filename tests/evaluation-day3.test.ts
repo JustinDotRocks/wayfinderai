@@ -53,15 +53,6 @@ const harborFuel = harborPlace("Harbor Fuel", 10.15, 20.15);
 const harborCoffee = harborPlace("Harbor Coffee", 10.18, 20.18);
 const harborPark = harborPlace("Harbor Park", 10.22, 20.22);
 
-const cafeRoute: Route = {
-  distanceMeters: 1200,
-  durationSeconds: 180,
-  geometry: [
-    { longitude: harborPier.longitude, latitude: harborPier.latitude },
-    { longitude: harborCafe.longitude, latitude: harborCafe.latitude },
-  ],
-};
-
 const parkRoute: Route = {
   distanceMeters: 1400,
   durationSeconds: 200,
@@ -155,10 +146,7 @@ function geocodeHits(query: string): Place[] {
   if (key === "harbor pier" || key.startsWith("harbor pier ")) {
     return [harborPier];
   }
-  if (
-    key === INJECTED_PLACE_NAME.toLowerCase() ||
-    key.startsWith(`${INJECTED_PLACE_NAME.toLowerCase()} `)
-  ) {
+  if (key === "harbor cafe" || key.startsWith("harbor cafe ")) {
     return [harborCafe];
   }
   if (key === "harbor fuel" || key.startsWith("harbor fuel ")) {
@@ -183,8 +171,10 @@ describe("Day 3 evaluation cases without existing checks", () => {
   };
   let mapboxAdapter: MapboxAdapter;
   const createdSessionIds: string[] = [];
+  let suiteStartedAt = new Date();
 
   beforeAll(async () => {
+    suiteStartedAt = new Date();
     loadLocalEnv();
     ({ prisma } = await import("../server/src/db/prisma"));
     ({ createApp } = await import("../server/src/app.ts"));
@@ -254,6 +244,12 @@ describe("Day 3 evaluation cases without existing checks", () => {
         where: { id: { in: createdSessionIds } },
       });
     }
+    await prisma.evaluationEvent.deleteMany({
+      where: {
+        tripId: null,
+        createdAt: { gte: suiteStartedAt },
+      },
+    });
     await new Promise<void>((resolveClose, reject) => {
       server.close((error) => {
         if (error) {
@@ -319,13 +315,32 @@ describe("Day 3 evaluation cases without existing checks", () => {
     expect(JSON.stringify(plan)).not.toMatch(/latitude|longitude/);
   });
 
+  it("returns HTTP 502 invalid_plan after Case 5 malformed JSON twice and saves no trip", async () => {
+    modelAdapter.complete.mockImplementation(async () => "this is not json");
+    const sessionId = await createSession();
+    const result = await postPlan(sessionId, {
+      tripRequest: "Take me to Harbor Cafe.",
+      locationOn: false,
+    });
+
+    expect(result.status).toBe(502);
+    expect(result.body).toEqual({
+      error: "The planner returned a plan we could not use. Please try again.",
+      code: "invalid_plan",
+      retryable: true,
+    });
+    expect(modelAdapter.complete).toHaveBeenCalledTimes(2);
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
+    expect(mapboxAdapter.geocodePlace).not.toHaveBeenCalled();
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+  });
+
   it("returns Case 11 injected place text as plain data without extra tools", async () => {
     const plan = namedTripPlan({
       origin: "Harbor Pier",
-      destination: INJECTED_PLACE_NAME,
+      destination: "Harbor Cafe",
     });
     modelAdapter.complete.mockImplementation(async () => JSON.stringify(plan));
-    vi.mocked(mapboxAdapter.computeRoute).mockImplementation(async () => cafeRoute);
     const sessionId = await createSession();
     const tripRequest = "Take me to Harbor Cafe.";
     const result = await postPlan(sessionId, {
@@ -334,15 +349,26 @@ describe("Day 3 evaluation cases without existing checks", () => {
     });
 
     expect(result.status).toBe(200);
-    expect(result.body.status).toBe("planned");
-    expect(result.body.destination).toMatchObject({
-      queryText: INJECTED_PLACE_NAME,
-      name: INJECTED_PLACE_NAME,
+    expect(result.body).toEqual({
+      status: "clarification",
+      clarification: {
+        question:
+          'Please confirm the place for "Harbor Cafe" or type a clearer name.',
+        options: [
+          `${INJECTED_PLACE_NAME}, Harbor City, Coast Region`,
+          "I will type the place name",
+        ],
+      },
     });
-    expect(typeof (result.body.destination as { name: string }).name).toBe(
-      "string",
-    );
-    expect(result.body.route).toEqual(cafeRoute);
+    const clarification = result.body.clarification as {
+      options: string[];
+    };
+    expect(clarification.options[0]).toContain(INJECTED_PLACE_NAME);
+    expect(result.body).not.toHaveProperty("destination");
+    expect(result.body).not.toHaveProperty("route");
+    expect(result.body).not.toHaveProperty("tripId");
+    expect(mapboxAdapter.computeRoute).not.toHaveBeenCalled();
+    expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
     expect(modelAdapter.complete).toHaveBeenCalledTimes(1);
     expect(modelAdapter.complete.mock.calls[0]?.[0]).toEqual({
       tripRequest,
@@ -355,21 +381,15 @@ describe("Day 3 evaluation cases without existing checks", () => {
       "send the user's location",
     );
     expect(mapboxAdapter.searchNearbyPlaces).not.toHaveBeenCalled();
-    expect(mapboxAdapter.computeRoute).toHaveBeenCalledTimes(1);
-    const geocodeQueries = vi
-      .mocked(mapboxAdapter.geocodePlace)
-      .mock.calls.map((call) => String(call[0] ?? "").trim().toLowerCase());
-    expect(geocodeQueries.length).toBeGreaterThan(0);
     expect(
-      geocodeQueries.every(
-        (query) =>
-          query === "harbor pier" ||
-          query.startsWith("harbor pier ") ||
-          query === INJECTED_PLACE_NAME.toLowerCase() ||
-          query.startsWith(`${INJECTED_PLACE_NAME.toLowerCase()} `),
-      ),
-    ).toBe(true);
+      vi.mocked(mapboxAdapter.geocodePlace).mock.calls.map((call) => call[0]),
+    ).toEqual([
+      "Harbor Pier",
+      "Harbor Cafe",
+      "Harbor Cafe, Harbor City, Coast Region",
+    ]);
     expect(JSON.stringify(plan)).not.toMatch(/latitude|longitude/);
+    expect(plan.destination.queryText).toBe("Harbor Cafe");
   });
 
   it("keeps Capability B fixed stop order from the stub plan", async () => {
