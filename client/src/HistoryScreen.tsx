@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import {
+  ConstraintsPanel,
+  parseConstraints,
+  type ConstraintView,
+} from './ConstraintsPanel.tsx'
 import './HistoryScreen.css'
 
 type HistoryStop = {
@@ -11,6 +16,7 @@ type HistoryTrip = {
   id: string
   originalRequest: string
   stops: HistoryStop[]
+  constraints: ConstraintView[]
 }
 
 type DetailView =
@@ -94,10 +100,19 @@ function parseTrip(value: unknown): HistoryTrip | null {
     stops.push(parsed)
   }
   stops.sort((left, right) => left.position - right.position)
+  let constraints: ConstraintView[] = []
+  if ('constraints' in value) {
+    const parsedConstraints = parseConstraints(value.constraints)
+    if (parsedConstraints === null) {
+      return null
+    }
+    constraints = parsedConstraints
+  }
   return {
     id: value.id,
     originalRequest: value.originalRequest,
     stops,
+    constraints,
   }
 }
 
@@ -334,6 +349,7 @@ export function HistoryScreen() {
             <>
               <p className="history-request">{detail.trip.originalRequest}</p>
               <StopList stops={detail.trip.stops} />
+              <ConstraintsPanel constraints={detail.trip.constraints} />
               <button
                 type="button"
                 onClick={() => void deleteTrip(detail.trip.id)}

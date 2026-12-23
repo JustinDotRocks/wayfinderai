@@ -71,6 +71,18 @@ const firstTripDetail = {
       valueText: '17:00',
       status: 'not_verified',
     },
+    {
+      type: 'accessibility',
+      strength: 'must',
+      valueText: 'step-free entrance',
+      status: 'not_verified',
+    },
+    {
+      type: 'opening_hours',
+      strength: 'prefer',
+      valueText: 'weekday mornings',
+      status: 'not_verified',
+    },
   ],
 }
 
@@ -153,7 +165,12 @@ describe('History screen', () => {
   })
 
   it('shows original request and saved stop query text', async () => {
-    mockHistoryApi([firstTrip])
+    mockHistoryApi([
+      {
+        ...firstTrip,
+        constraints: firstTripDetail.constraints,
+      },
+    ])
     await renderHistory()
 
     expect(screen.getByRole('heading', { name: 'History' })).toBeInTheDocument()
@@ -163,6 +180,10 @@ describe('History screen', () => {
     expect(screen.getByText('destination: the park')).toBeInTheDocument()
     expect(screen.queryByText(MAPBOX_STYLE_ADDRESS)).not.toBeInTheDocument()
     expect(screen.queryByText('Harbor Cafe')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Constraints' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('17:00', { exact: false })).not.toBeInTheDocument()
   })
 
   it('opens a trip and shows that trip saved query text', async () => {
@@ -202,8 +223,61 @@ describe('History screen', () => {
     expect(screen.getByText('origin: my current location')).toBeInTheDocument()
     expect(screen.getByText('waypoint: a coffee shop')).toBeInTheDocument()
     expect(screen.getByText('destination: the park')).toBeInTheDocument()
-    expect(screen.queryByText('17:00')).not.toBeInTheDocument()
+    expect(screen.getByText('17:00', { exact: false })).toBeInTheDocument()
     expect(screen.queryByText(MAPBOX_STYLE_ADDRESS)).not.toBeInTheDocument()
+  })
+
+  it('shows the constraints panel under the stops on trip detail', async () => {
+    mockHistoryApi([firstTrip])
+    await renderHistory()
+
+    expect(
+      screen.queryByRole('heading', { name: 'Constraints' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('17:00', { exact: false })).not.toBeInTheDocument()
+    expect(screen.queryByText('step-free entrance')).not.toBeInTheDocument()
+    expect(screen.queryByText('weekday mornings')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+
+    expect(
+      await screen.findByRole('heading', { name: 'Constraints' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Constraints' })).toBeInTheDocument()
+    expect(screen.getByText('17:00', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText(/Accessibility/)).toBeInTheDocument()
+    expect(screen.getByText(/Opening hours/)).toBeInTheDocument()
+    expect(screen.getAllByText('Not verified').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Met')).not.toBeInTheDocument()
+  })
+
+  it('fails the parse when trip detail constraints are invalid', async () => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      if (url === '/api/trips' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(200, { trips: [firstTrip] })
+      }
+      if (url === `/api/trips/${firstTrip.id}`) {
+        return jsonResponse(200, {
+          ...firstTripDetail,
+          constraints: [{ type: 'accessibility' }],
+        })
+      }
+      return jsonResponse(404, { error: 'Trip not found' })
+    })
+
+    await renderHistory()
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'History request failed',
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Constraints' }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument()
   })
 
   it('keeps the list view when a pending trip open resolves after Back', async () => {
