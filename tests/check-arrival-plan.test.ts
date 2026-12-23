@@ -405,7 +405,11 @@ describe("check arrival deadlines on a saved plan", () => {
     const rejected = await postPlan(sessionId);
 
     expect(rejected.status).toBe(502);
-    expect(rejected.body).toEqual({ error: "Plan request failed" });
+    expect(rejected.body).toEqual({
+      error: "The planner returned a plan we could not use. Please try again.",
+      code: "invalid_plan",
+      retryable: true,
+    });
     expect(await prisma.trip.count({ where: { sessionId } })).toBe(0);
 
     modelAdapter.complete.mockImplementation(async () =>

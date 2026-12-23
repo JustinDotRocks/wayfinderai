@@ -51,6 +51,15 @@ type DisplayArea = {
 
 const PLAN_REQUEST_FAILED = 'Plan request failed'
 
+type PlanError = {
+  message: string
+  retryable: boolean
+}
+
+function planRequestFailed(retryable: boolean): PlanError {
+  return { message: PLAN_REQUEST_FAILED, retryable }
+}
+
 function statusText(locationView: LocationView): string {
   if (locationView.kind === 'checking') {
     return 'Checking location'
@@ -61,23 +70,35 @@ function statusText(locationView: LocationView): string {
   return 'Location is off'
 }
 
-function errorMessageFromBody(body: unknown): string {
+function retryableFromBody(body: unknown): boolean {
+  return Boolean(
+    body &&
+      typeof body === 'object' &&
+      'retryable' in body &&
+      body.retryable === true,
+  )
+}
+
+function errorFromBody(body: unknown): PlanError {
   if (
     body &&
     typeof body === 'object' &&
     'error' in body &&
     typeof body.error === 'string'
   ) {
-    return body.error
+    return { message: body.error, retryable: retryableFromBody(body) }
   }
-  return PLAN_REQUEST_FAILED
+  return {
+    message: PLAN_REQUEST_FAILED,
+    retryable: retryableFromBody(body),
+  }
 }
 
-async function errorMessageFromResponse(response: Response): Promise<string> {
+async function errorFromResponse(response: Response): Promise<PlanError> {
   try {
-    return errorMessageFromBody(await response.json())
+    return errorFromBody(await response.json())
   } catch {
-    return PLAN_REQUEST_FAILED
+    return planRequestFailed(false)
   }
 }
 
@@ -392,7 +413,7 @@ export function PlanTripScreen() {
     kind: 'checking',
   })
   const [planning, setPlanning] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<PlanError | null>(null)
   const [clarification, setClarification] = useState<ClarificationView | null>(
     null,
   )
@@ -548,7 +569,7 @@ export function PlanTripScreen() {
 
     const tripRequest = request.trim()
     if (tripRequest === '') {
-      setError('Trip request is required')
+      setError({ message: 'Trip request is required', retryable: false })
       return
     }
 
@@ -562,12 +583,12 @@ export function PlanTripScreen() {
             credentials: 'include',
           })
         } catch {
-          setError(PLAN_REQUEST_FAILED)
+          setError(planRequestFailed(true))
           return
         }
 
         if (!sessionResponse.ok) {
-          setError(await errorMessageFromResponse(sessionResponse))
+          setError(await errorFromResponse(sessionResponse))
           return
         }
 
@@ -575,11 +596,11 @@ export function PlanTripScreen() {
         try {
           sessionBody = await sessionResponse.json()
         } catch {
-          setError(PLAN_REQUEST_FAILED)
+          setError(planRequestFailed(false))
           return
         }
         if (!isSessionOk(sessionBody)) {
-          setError(errorMessageFromBody(sessionBody))
+          setError(errorFromBody(sessionBody))
           return
         }
         setSessionReady(true)
@@ -611,12 +632,12 @@ export function PlanTripScreen() {
           ),
         })
       } catch {
-        setError(PLAN_REQUEST_FAILED)
+        setError(planRequestFailed(true))
         return
       }
 
       if (!planResponse.ok) {
-        setError(await errorMessageFromResponse(planResponse))
+        setError(await errorFromResponse(planResponse))
         return
       }
 
@@ -624,13 +645,13 @@ export function PlanTripScreen() {
       try {
         planBody = await planResponse.json()
       } catch {
-        setError(PLAN_REQUEST_FAILED)
+        setError(planRequestFailed(false))
         return
       }
 
       const parsed = parsePlanSuccess(planBody)
       if (!parsed) {
-        setError(PLAN_REQUEST_FAILED)
+        setError(planRequestFailed(false))
         return
       }
       if (parsed.kind === 'clarification') {
@@ -697,8 +718,13 @@ export function PlanTripScreen() {
       </button>
       {error ? (
         <p className="plan-error" role="alert">
-          {error}
+          {error.message}
         </p>
+      ) : null}
+      {error?.retryable && !planning ? (
+        <button type="button" onClick={handlePlan}>
+          Try again
+        </button>
       ) : null}
       {clarification ? (
         <section className="plan-clarification">
