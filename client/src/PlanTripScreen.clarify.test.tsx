@@ -368,4 +368,114 @@ describe('Plan a trip clarification options', () => {
       screen.queryByRole('button', { name: 'Try again' }),
     ).not.toBeInTheDocument()
   })
+
+  it('replaces a failed clarification choice instead of appending the next option', async () => {
+    mockGeolocationDenied()
+    let planCalls = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      planCalls += 1
+      if (planCalls === 1) {
+        return jsonResponse(200, clarificationBody)
+      }
+      if (planCalls === 2) {
+        return jsonResponse(502, {
+          error: 'The planner is unavailable right now. Please try again.',
+          retryable: true,
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
+
+    await renderAndWaitForLocationOff()
+    typeTripRequest('Something fun today')
+    clickPlan()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Downtown' }))
+    await screen.findByRole('button', { name: 'Try again' })
+    fireEvent.click(screen.getByRole('button', { name: 'The harbor' }))
+
+    await waitFor(() => {
+      expect(planRequestBodies()).toHaveLength(3)
+    })
+    expect(planRequestBodies()[2]?.tripRequest).toBe(
+      'Something fun today\nClarification answer: The harbor',
+    )
+  })
+
+  it('does not keep a rejected over-length option when a shorter option fits', async () => {
+    const tripRequest = 'x'.repeat(1970)
+    const longOption = 'A very long neighborhood name that overflows'
+    mockGeolocationDenied()
+    let planCalls = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      planCalls += 1
+      if (planCalls === 1) {
+        return jsonResponse(200, {
+          status: 'clarification',
+          clarification: {
+            question: 'Which neighborhood should I start in?',
+            options: [longOption, 'A'],
+          },
+        })
+      }
+      return jsonResponse(200, plannedDraft)
+    })
+
+    await renderAndWaitForLocationOff()
+    typeTripRequest(tripRequest)
+    clickPlan()
+
+    fireEvent.click(await screen.findByRole('button', { name: longOption }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Trip request is too long',
+      )
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'A' }))
+
+    await waitFor(() => {
+      expect(planRequestBodies()).toHaveLength(2)
+    })
+    expect(planRequestBodies()[1]?.tripRequest).toBe(
+      `${tripRequest}\nClarification answer: A`,
+    )
+  })
+
+  it('retries the attempted clarification answer when Try again is clicked', async () => {
+    mockGeolocationDenied()
+    let planCalls = 0
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/session') {
+        return jsonResponse(200, { status: 'ok' })
+      }
+      planCalls += 1
+      if (planCalls === 1) {
+        return jsonResponse(200, clarificationBody)
+      }
+      return jsonResponse(502, {
+        error: 'The planner is unavailable right now. Please try again.',
+        retryable: true,
+      })
+    })
+
+    await renderAndWaitForLocationOff()
+    typeTripRequest('Something fun today')
+    clickPlan()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Downtown' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+
+    await waitFor(() => {
+      expect(planRequestBodies()).toHaveLength(3)
+    })
+    expect(planRequestBodies()[2]?.tripRequest).toBe(
+      'Something fun today\nClarification answer: Downtown',
+    )
+  })
 })

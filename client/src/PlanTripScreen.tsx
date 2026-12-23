@@ -430,6 +430,7 @@ export function PlanTripScreen() {
     null,
   )
   const [clarificationAnswers, setClarificationAnswers] = useState<string[]>([])
+  const [pendingAnswer, setPendingAnswer] = useState<string | null>(null)
   const [draft, setDraft] = useState<DraftPlan | null>(null)
   const [city, setCity] = useState('')
   const [region, setRegion] = useState('')
@@ -575,7 +576,7 @@ export function PlanTripScreen() {
     }
   }
 
-  async function sendPlan(answers: string[]) {
+  async function sendPlan(answers: string[], pendingOption: string | null) {
     setDraft(null)
     setError(null)
 
@@ -591,6 +592,7 @@ export function PlanTripScreen() {
       return
     }
 
+    setPendingAnswer(pendingOption)
     setPlanning(true)
     try {
       if (!sessionReady) {
@@ -673,6 +675,8 @@ export function PlanTripScreen() {
         return
       }
       if (parsed.kind === 'clarification') {
+        setClarificationAnswers(answers)
+        setPendingAnswer(null)
         setClarification({
           question: parsed.question,
           options: parsed.options,
@@ -680,6 +684,8 @@ export function PlanTripScreen() {
         return
       }
       setClarification(null)
+      setClarificationAnswers([])
+      setPendingAnswer(null)
       setDraft(parsed.draft)
     } finally {
       setPlanning(false)
@@ -688,13 +694,13 @@ export function PlanTripScreen() {
 
   function handlePlan() {
     setClarificationAnswers([])
-    void sendPlan([])
+    setPendingAnswer(null)
+    void sendPlan([], null)
   }
 
   function answerClarification(option: string) {
     const next = [...clarificationAnswers, option]
-    setClarificationAnswers(next)
-    void sendPlan(next)
+    void sendPlan(next, option)
   }
 
   return (
@@ -755,7 +761,12 @@ export function PlanTripScreen() {
         <button
           type="button"
           onClick={() => {
-            void sendPlan(clarificationAnswers)
+            void sendPlan(
+              pendingAnswer !== null
+                ? [...clarificationAnswers, pendingAnswer]
+                : clarificationAnswers,
+              pendingAnswer,
+            )
           }}
         >
           Try again
