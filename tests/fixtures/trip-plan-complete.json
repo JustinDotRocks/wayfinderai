@@ -1,0 +1,54 @@
+{
+  "objective": "fastest",
+  "origin": {
+    "queryText": "downtown",
+    "category": null
+  },
+  "destination": {
+    "queryText": "Signal Hill",
+    "category": "landmark"
+  },
+  "stops": [
+    {
+      "queryText": "a grocery store near Harbourview Hotel",
+      "category": "grocery",
+      "plannedDurationMin": null,
+      "kind": "waypoint"
+    }
+  ],
+  "constraints": [
+    {
+      "type": "arrival_deadline",
+      "strength": "must",
+      "valueText": "arrive by 4pm"
+    }
+  ],
+  "clarification": null,
+  "proposedToolCalls": [
+    {
+      "name": "geocodePlace",
+      "arguments": { "queryText": "downtown" }
+    },
+    {
+      "name": "geocodePlace",
+      "arguments": { "queryText": "Signal Hill" }
+    },
+    {
+      "name": "searchNearbyPlaces",
+      "arguments": {
+        "queryText": "a grocery store",
+        "nearQueryText": "Harbourview Hotel"
+      }
+    },
+    {
+      "name": "computeRoute",
+      "arguments": {
+        "queryTexts": [
+          "downtown",
+          "a grocery store near Harbourview Hotel",
+          "Signal Hill"
+        ]
+      }
+    }
+  ]
+}

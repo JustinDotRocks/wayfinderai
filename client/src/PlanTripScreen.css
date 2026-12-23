@@ -1,0 +1,214 @@
+.plan-trip {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  text-align: left;
+  background: var(--color-bg);
+}
+
+.plan-trip-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.plan-trip h1 {
+  margin: 0;
+  font-size: var(--text-heading);
+  letter-spacing: -0.02em;
+}
+
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.plan-trip label {
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.plan-trip textarea,
+.plan-trip input[type='text'] {
+  width: 100%;
+  max-width: none;
+}
+
+.location-status,
+.planning-area-status,
+.simulated-drive-status,
+.trip-confirmed,
+.draft-distance,
+.draft-eta,
+.draft-explanation {
+  margin: 0;
+}
+
+.location-status,
+.simulated-drive-status,
+.trip-confirmed {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-small);
+  font-weight: 700;
+}
+
+.location-status-checking {
+  border-color: var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.location-status-on,
+.trip-confirmed {
+  border-color: var(--color-success);
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.location-status-off {
+  border-color: var(--color-danger);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.simulated-drive-status {
+  border-color: var(--color-warning);
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.planning-area-status {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+
+.plan-error,
+.plan-trip [role='alert'] {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.plan-clarification p,
+.plan-clarification ul,
+.draft-stops,
+.draft-legs,
+.plan-draft h2,
+.plan-draft ul,
+.constraints-panel h2,
+.constraints-panel ul {
+  margin: 0;
+}
+
+.plan-clarification ul {
+  list-style: none;
+  padding-left: 0;
+}
+
+.draft-stops,
+.draft-legs,
+.plan-draft ul,
+.constraints-panel ul {
+  padding-left: 1.25rem;
+}
+
+.plan-clarification li + li,
+.draft-stops li + li,
+.draft-legs li + li {
+  margin-top: var(--space-2);
+}
+
+.draft-stops,
+.draft-legs,
+.draft-distance,
+.draft-eta,
+.draft-explanation {
+  color: var(--color-text);
+}
+
+.draft-distance,
+.draft-eta {
+  font-weight: 600;
+}
+
+.draft-explanation {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+  color: var(--color-muted);
+}
+
+.plan-draft h2,
+.constraints-panel h2,
+.plan-trip section[aria-label='Alternatives'] h2 {
+  font-size: 1.05rem;
+}
+
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.plan-trip-map {
+  min-height: var(--map-min-height);
+  background: var(--color-surface);
+}
+
+@media (min-width: 901px) {
+  .plan-trip {
+    display: grid;
+    grid-template-columns: minmax(20rem, var(--panel-width)) minmax(0, 1fr);
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .plan-trip-panel {
+    min-height: 0;
+    overflow-y: auto;
+    border-right: 1px solid var(--color-border);
+  }
+
+  .plan-trip-map {
+    position: relative;
+    min-height: 0;
+    height: 100%;
+  }
+
+  .plan-trip-map .trip-map {
+    position: absolute;
+    inset: 0;
+    min-height: 0;
+    height: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  .plan-trip {
+    overflow: auto;
+  }
+
+  .plan-trip-map {
+    height: var(--map-min-height);
+    min-height: var(--map-min-height);
+    border-top: 1px solid var(--color-border);
+  }
+}

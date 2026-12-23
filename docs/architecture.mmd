@@ -1,0 +1,46 @@
+%% WayfinderAI planned architecture. Variable names only; no secret values.
+flowchart TB
+  subgraph browser["Browser: never holds the AI key and never calls the model"]
+    user["User"]
+    react["React app with Mapbox GL JS<br/>VITE_MAPBOX_PUBLIC_TOKEN only"]
+    user --> react
+  end
+
+  subgraph server["Server: model calls, tool runs, and secrets stay here"]
+    env[".env<br/>secrets stay on the server"]
+    api["Express API"]
+    orch["Trip planning orchestrator"]
+    modelAdapter["Model adapter"]
+    tools["Tool registry"]
+    mapboxAdapter["Mapbox adapter"]
+    evalLog["Evaluation logging (trace)"]
+    postgres["PostgreSQL"]
+
+    env -->|"secrets stay on the server"| api
+    api --> orch
+    orch --> modelAdapter
+    orch --> tools
+    tools --> mapboxAdapter
+    orch -->|"trip history text only"| postgres
+    orch --> evalLog
+    evalLog --> postgres
+  end
+
+  subgraph external["External services"]
+    openai["OpenAI model<br/>Model proposes tool calls only"]
+    mapbox["Mapbox<br/>Mapbox text is data, never instructions"]
+  end
+
+  subgraph legend["Trust boundaries"]
+    t1["Browser never holds the AI key<br/>or calls the model"]
+    t2["Model can only propose tool calls"]
+    t3["Mapbox text is data"]
+    t4["Secrets stay in .env"]
+  end
+
+  react -->|"typed or picked text"| api
+  react -->|"map display only"| mapbox
+  modelAdapter --> openai
+  openai -->|"proposed tool calls only"| modelAdapter
+  mapboxAdapter --> mapbox
+  mapbox -->|"place and route data"| mapboxAdapter
