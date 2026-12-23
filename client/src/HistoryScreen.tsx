@@ -342,7 +342,7 @@ export function HistoryScreen() {
         </p>
       ) : null}
       {detail ? (
-        <section className="history-detail">
+        <section className="history-detail history-card">
           {detail.kind === 'loading' ? <p>Loading trip</p> : null}
           {detail.kind === 'missing' ? <p>Trip not found</p> : null}
           {detail.kind === 'trip' ? (
@@ -352,6 +352,7 @@ export function HistoryScreen() {
               <ConstraintsPanel constraints={detail.trip.constraints} />
               <button
                 type="button"
+                className="btn btn-destructive"
                 onClick={() => void deleteTrip(detail.trip.id)}
                 disabled={busy}
               >
@@ -359,7 +360,7 @@ export function HistoryScreen() {
               </button>
             </>
           ) : null}
-          <button type="button" onClick={closeDetail}>
+          <button type="button" className="btn btn-secondary" onClick={closeDetail}>
             Back to list
           </button>
         </section>
@@ -373,12 +374,13 @@ export function HistoryScreen() {
             <>
               <ul className="history-list">
                 {trips.map((trip) => (
-                  <li key={trip.id}>
+                  <li key={trip.id} className="history-card">
                     <p className="history-request">{trip.originalRequest}</p>
                     <StopList stops={trip.stops} />
                     <div className="history-actions">
                       <button
                         type="button"
+                        className="btn btn-secondary"
                         onClick={() => void openTrip(trip.id)}
                         disabled={busy}
                       >
@@ -386,6 +388,7 @@ export function HistoryScreen() {
                       </button>
                       <button
                         type="button"
+                        className="btn btn-destructive"
                         onClick={() => void deleteTrip(trip.id)}
                         disabled={busy}
                       >
@@ -397,6 +400,7 @@ export function HistoryScreen() {
               </ul>
               <button
                 type="button"
+                className="btn btn-destructive"
                 onClick={() => void deleteAllTrips()}
                 disabled={busy}
               >

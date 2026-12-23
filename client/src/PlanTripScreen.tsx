@@ -1342,188 +1342,227 @@ export function PlanTripScreen() {
 
   return (
     <main className="plan-trip">
-      <h1>Plan a trip</h1>
-      <label htmlFor="trip-request">Trip request</label>
-      <textarea
-        id="trip-request"
-        name="trip-request"
-        rows={4}
-        value={request}
-        onChange={(event) => setRequest(event.target.value)}
-      />
-      <p className="location-status" role="status">
-        {statusText(locationView)}
-      </p>
-      <label htmlFor="starting-address" hidden={!showStartingAddress}>
-        Starting address
-      </label>
-      <input
-        id="starting-address"
-        name="starting-address"
-        type="text"
-        hidden={!showStartingAddress}
-        value={startingAddress}
-        onChange={(event) => setStartingAddress(event.target.value)}
-      />
-      <label htmlFor="planning-area-city">City or town</label>
-      <input
-        id="planning-area-city"
-        name="planning-area-city"
-        type="text"
-        value={city}
-        onChange={(event) => markManualArea(event.target.value, region)}
-      />
-      <label htmlFor="planning-area-region">Province or region</label>
-      <input
-        id="planning-area-region"
-        name="planning-area-region"
-        type="text"
-        value={region}
-        onChange={(event) => markManualArea(city, event.target.value)}
-      />
-      {areaStatus ? (
-        <p className="planning-area-status" role="status">
-          {areaStatus}
-        </p>
-      ) : null}
-      <button type="button" onClick={handlePlan} disabled={planDisabled}>
-        Plan
-      </button>
-      {error ? (
-        <p className="plan-error" role="alert">
-          {error.message}
-        </p>
-      ) : null}
-      {error?.retryable && !planning ? (
-        <button
-          type="button"
-          onClick={() => {
-            void sendPlan(
-              pendingAnswer !== null
-                ? [...clarificationAnswers, pendingAnswer]
-                : clarificationAnswers,
-              pendingAnswer,
-            )
-          }}
-        >
-          Try again
-        </button>
-      ) : null}
-      {clarification ? (
-        <section className="plan-clarification">
-          <p>{clarification.question}</p>
-          <ul>
-            {clarification.options.map((option, index) => (
-              <li key={`${index}-${option}`}>
-                <button
-                  type="button"
-                  disabled={planning}
-                  onClick={() => answerClarification(option)}
-                >
-                  {option}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {draft && draftNames ? (
-        <>
-          <ol className="draft-stops" aria-label="Draft stops">
-            {draftNames.map((name, index) => (
-              <li key={`${index}-${name}`}>{name}</li>
-            ))}
-          </ol>
-          <p className="draft-distance">
-            Distance: {formatDistance(draft.route.distanceMeters)}
+      <div className="plan-trip-panel">
+        <h1>Plan a trip</h1>
+        <div className="plan-card plan-form">
+          <label htmlFor="trip-request">Trip request</label>
+          <textarea
+            id="trip-request"
+            name="trip-request"
+            rows={4}
+            value={request}
+            onChange={(event) => setRequest(event.target.value)}
+          />
+          <p
+            className={`location-status location-status-${locationView.kind}`}
+            role="status"
+          >
+            {statusText(locationView)}
           </p>
-          <p className="draft-eta">
-            ETA: {formatEta(draft.route.durationSeconds)}
-          </p>
-          {typeof draft.explanation === 'string' && draft.explanation !== '' ? (
-            <p className="draft-explanation">{draft.explanation}</p>
+          <label htmlFor="starting-address" hidden={!showStartingAddress}>
+            Starting address
+          </label>
+          <input
+            id="starting-address"
+            name="starting-address"
+            type="text"
+            hidden={!showStartingAddress}
+            value={startingAddress}
+            onChange={(event) => setStartingAddress(event.target.value)}
+          />
+          <label htmlFor="planning-area-city">City or town</label>
+          <input
+            id="planning-area-city"
+            name="planning-area-city"
+            type="text"
+            value={city}
+            onChange={(event) => markManualArea(event.target.value, region)}
+          />
+          <label htmlFor="planning-area-region">Province or region</label>
+          <input
+            id="planning-area-region"
+            name="planning-area-region"
+            type="text"
+            value={region}
+            onChange={(event) => markManualArea(city, event.target.value)}
+          />
+          {areaStatus ? (
+            <p className="planning-area-status" role="status">
+              {areaStatus}
+            </p>
           ) : null}
-          {draft.feasible === false ? (
-            <p role="alert">This trip cannot meet a must constraint.</p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handlePlan}
+            disabled={planDisabled}
+          >
+            Plan
+          </button>
+          {error ? (
+            <p className="plan-error" role="alert">
+              {error.message}
+            </p>
           ) : null}
-          {draft.route.legs &&
-          draft.route.legs.length > 0 &&
-          draft.route.legs.length === draftNames.length - 1 ? (
-            <ul className="draft-legs" aria-label="Leg times">
-              {draft.route.legs.map((leg, index) => (
-                <li key={index}>
-                  {index + 1} to {index + 2}: {formatEta(leg.durationSeconds)}
+          {error?.retryable && !planning ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                void sendPlan(
+                  pendingAnswer !== null
+                    ? [...clarificationAnswers, pendingAnswer]
+                    : clarificationAnswers,
+                  pendingAnswer,
+                )
+              }}
+            >
+              Try again
+            </button>
+          ) : null}
+        </div>
+        {clarification ? (
+          <section className="plan-clarification plan-card">
+            <p>{clarification.question}</p>
+            <ul>
+              {clarification.options.map((option, index) => (
+                <li key={`${index}-${option}`}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={planning}
+                    onClick={() => answerClarification(option)}
+                  >
+                    {option}
+                  </button>
                 </li>
               ))}
             </ul>
-          ) : null}
-          <ConstraintsPanel constraints={draft.constraints} />
-          {draft.alternatives.length > 0 ? (
-            <section aria-label="Alternatives">
-              <h2>Alternatives</h2>
-              <ul>
-                {draft.alternatives.map((alternative, index) => (
-                  <li key={`${index}-${alternative.kind}`}>{alternative.label}</li>
+          </section>
+        ) : null}
+        {draft && draftNames ? (
+          <div className="plan-card plan-draft">
+            <ol className="draft-stops" aria-label="Draft stops">
+              {draftNames.map((name, index) => (
+                <li key={`${index}-${name}`}>{name}</li>
+              ))}
+            </ol>
+            <p className="draft-distance">
+              Distance: {formatDistance(draft.route.distanceMeters)}
+            </p>
+            <p className="draft-eta">
+              ETA: {formatEta(draft.route.durationSeconds)}
+            </p>
+            {typeof draft.explanation === 'string' && draft.explanation !== '' ? (
+              <p className="draft-explanation">{draft.explanation}</p>
+            ) : null}
+            {draft.feasible === false ? (
+              <p className="plan-error" role="alert">
+                This trip cannot meet a must constraint.
+              </p>
+            ) : null}
+            {draft.route.legs &&
+            draft.route.legs.length > 0 &&
+            draft.route.legs.length === draftNames.length - 1 ? (
+              <ul className="draft-legs" aria-label="Leg times">
+                {draft.route.legs.map((leg, index) => (
+                  <li key={index}>
+                    {index + 1} to {index + 2}: {formatEta(leg.durationSeconds)}
+                  </li>
                 ))}
               </ul>
-            </section>
-          ) : null}
-          {confirmed ? (
-            <>
-              <p role="status">Trip confirmed</p>
-              {driving ? (
-                <>
-                  <p className="simulated-drive-status">
-                    Simulated drive: not real GPS
-                  </p>
-                  <button type="button" onClick={stopSimulatedDrive}>
-                    Stop
-                  </button>
+            ) : null}
+            <ConstraintsPanel constraints={draft.constraints} />
+            {draft.alternatives.length > 0 ? (
+              <section aria-label="Alternatives">
+                <h2>Alternatives</h2>
+                <ul>
+                  {draft.alternatives.map((alternative, index) => (
+                    <li key={`${index}-${alternative.kind}`}>
+                      {alternative.label}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+            {confirmed ? (
+              <>
+                <p className="trip-confirmed" role="status">
+                  Trip confirmed
+                </p>
+                {driving ? (
+                  <>
+                    <p className="simulated-drive-status">
+                      Simulated drive: not real GPS
+                    </p>
+                    <div className="plan-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={stopSimulatedDrive}
+                      >
+                        Stop
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={simulateGoingOffRoute}
+                        disabled={rerouting}
+                      >
+                        Simulate going off route
+                      </button>
+                    </div>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    onClick={simulateGoingOffRoute}
-                    disabled={rerouting}
+                    className="btn btn-primary"
+                    onClick={startSimulatedDrive}
                   >
-                    Simulate going off route
+                    Start simulated drive
                   </button>
-                </>
-              ) : (
-                <button type="button" onClick={startSimulatedDrive}>
-                  Start simulated drive
+                )}
+                {driveFinished ? <p>Simulated drive finished</p> : null}
+                {reroutedNotice === 'simulated' ? (
+                  <p>Rerouted from the simulated position</p>
+                ) : null}
+                {reroutedNotice === 'live' ? (
+                  <p>Rerouted from your current location</p>
+                ) : null}
+              </>
+            ) : (
+              <div className="plan-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    void confirmDraft()
+                  }}
+                  disabled={confirming}
+                >
+                  Confirm
                 </button>
-              )}
-              {driveFinished ? <p>Simulated drive finished</p> : null}
-              {reroutedNotice === 'simulated' ? (
-                <p>Rerouted from the simulated position</p>
-              ) : null}
-              {reroutedNotice === 'live' ? (
-                <p>Rerouted from your current location</p>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  void confirmDraft()
-                }}
-                disabled={confirming}
-              >
-                Confirm
-              </button>
-              <button type="button" onClick={changeDraft} disabled={confirming}>
-                Change
-              </button>
-            </>
-          )}
-        </>
-      ) : null}
-      <TripMap
-        currentLocation={currentLocation}
-        simulatedPosition={simulatedPosition}
-        routeGeometry={draft?.route.geometry ?? null}
-        stopMarkers={stopMarkers}
-      />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={changeDraft}
+                  disabled={confirming}
+                >
+                  Change
+                </button>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+      <div className="plan-trip-map">
+        <TripMap
+          currentLocation={currentLocation}
+          simulatedPosition={simulatedPosition}
+          routeGeometry={draft?.route.geometry ?? null}
+          stopMarkers={stopMarkers}
+        />
+      </div>
     </main>
   )
 }
