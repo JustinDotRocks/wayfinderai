@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import {
+  buildAlternatives,
   estimateStopDurationMin,
   evaluateConstraints,
   explainRoute,
@@ -250,9 +251,10 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
           detourSeconds = null;
         }
       }
+      const departAt = new Date();
       const evaluated = evaluateConstraints(
         plan.constraints,
-        new Date(),
+        departAt,
         totalSeconds,
         detourSeconds,
       );
@@ -272,6 +274,15 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         constraints: evaluated,
       });
       const visitMinutes = visitSeconds / 60;
+      const alternatives = buildAlternatives({
+        constraints: evaluated,
+        departAt,
+        totalSeconds,
+        stops: plan.stops.map(({ queryText, category }) => ({
+          queryText,
+          category,
+        })),
+      });
       try {
         await logLivePlan({
           startedAt,
@@ -289,6 +300,7 @@ export function createPlanRouter(deps: PlanRouteDeps = {}) {
         feasible,
         explanation,
         visitMinutes,
+        alternatives,
       });
     } catch (error) {
       if (error instanceof PlaceClarificationError) {

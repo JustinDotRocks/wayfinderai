@@ -180,3 +180,38 @@ export function checkArrivalDeadline(input: {
 
   return arrivalSeconds < deadlineSeconds ? "met" : "not_met";
 }
+
+export function overrunSeconds(input: {
+  valueText: string;
+  departAt: Date;
+  totalSeconds: number;
+}): number | null {
+  if (
+    !(input.departAt instanceof Date) ||
+    Number.isNaN(input.departAt.getTime())
+  ) {
+    return null;
+  }
+
+  if (!Number.isFinite(input.totalSeconds) || input.totalSeconds < 0) {
+    return null;
+  }
+
+  if (isRelativeDeadline(input.valueText)) {
+    const limitSeconds = parseDurationPhrase(input.valueText);
+    if (limitSeconds === null) {
+      return null;
+    }
+    return input.totalSeconds - limitSeconds;
+  }
+
+  const parsed = parseArrivalDeadline(input.valueText);
+  if (parsed === null) {
+    return null;
+  }
+
+  const arrivalSeconds =
+    localSecondsFromMidnight(input.departAt) + input.totalSeconds;
+  const deadlineSeconds = parsed.hour * 3600 + parsed.minute * 60;
+  return arrivalSeconds - deadlineSeconds;
+}
