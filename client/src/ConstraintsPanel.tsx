@@ -83,7 +83,7 @@ export function ConstraintsPanel({
   }
 
   return (
-    <>
+    <section className="constraints-panel">
       <h2>Constraints</h2>
       <ul aria-label="Constraints">
         {constraints.map((constraint, index) => {
@@ -97,6 +97,6 @@ export function ConstraintsPanel({
           )
         })}
       </ul>
-    </>
+    </section>
   )
 }
