@@ -67,35 +67,58 @@ export async function planTrip(
     completeInput.startingAddress = parsedInput.data.startingAddress;
   }
 
-  const reply = await adapter.complete(completeInput);
+  const maxAttempts = 2;
+  let previousError: string | undefined;
 
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(reply);
-  } catch {
-    throw new OrchestratorError(
-      "invalid_model_json",
-      "Model reply was not valid JSON",
-    );
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const attemptInput: ModelCompleteInput = { ...completeInput };
+    if (previousError !== undefined) {
+      attemptInput.previousError = previousError;
+    }
+
+    const reply = await adapter.complete(attemptInput);
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(reply);
+    } catch {
+      if (attempt < maxAttempts) {
+        previousError = "The reply was not valid JSON.";
+        continue;
+      }
+      throw new OrchestratorError(
+        "invalid_model_json",
+        "Model reply was not valid JSON",
+      );
+    }
+
+    const parsedPlan = tripPlanSchema.safeParse(parsedJson);
+    if (!parsedPlan.success) {
+      if (attempt < maxAttempts) {
+        previousError = "The reply did not match the trip plan schema.";
+        continue;
+      }
+      throw new OrchestratorError(
+        "invalid_model_plan",
+        "Model reply did not match the trip plan schema",
+      );
+    }
+
+    const plan = parsedPlan.data;
+    if (plan.clarification !== null) {
+      return {
+        kind: "clarification",
+        question: plan.clarification.question,
+        options: plan.clarification.options,
+        plan,
+      };
+    }
+
+    return { kind: "plan", plan };
   }
 
-  const parsedPlan = tripPlanSchema.safeParse(parsedJson);
-  if (!parsedPlan.success) {
-    throw new OrchestratorError(
-      "invalid_model_plan",
-      "Model reply did not match the trip plan schema",
-    );
-  }
-
-  const plan = parsedPlan.data;
-  if (plan.clarification !== null) {
-    return {
-      kind: "clarification",
-      question: plan.clarification.question,
-      options: plan.clarification.options,
-      plan,
-    };
-  }
-
-  return { kind: "plan", plan };
+  throw new OrchestratorError(
+    "invalid_model_plan",
+    "Model reply did not match the trip plan schema",
+  );
 }

@@ -107,6 +107,12 @@ export function createModelAdapter(
 
 function buildTripInput(input: ModelCompleteInput): string {
   const lines = ["Return JSON only.", "", "Trip request:", input.tripRequest, ""];
+  if (input.previousError !== undefined) {
+    lines.push(
+      `Previous reply was rejected: ${input.previousError}`,
+      "Return JSON only that matches the schema.",
+    );
+  }
   const startingAddress = input.startingAddress?.trim() ?? "";
   if (startingAddress !== "") {
     lines.push("Starting address:", startingAddress, "");
