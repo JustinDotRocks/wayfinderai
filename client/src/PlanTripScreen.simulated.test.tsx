@@ -280,6 +280,9 @@ describe('Plan a trip simulated drive', () => {
     ).toBeInTheDocument()
     expect(simulatedMarker()?.lngLat).toEqual([40.1, 30.1])
     expect(screen.getByText('Simulated drive: not real GPS')).toBeInTheDocument()
+
+    await advanceDrive()
+    expect(simulatedMarker()?.lngLat).toEqual([40.2, 30.2])
   })
 
   it('shows Simulated drive finished after the last vertex and stops', async () => {

@@ -53,4 +53,25 @@ describe('simulated drive helpers', () => {
     expect(remainingPlaces(1, indices, places)).toEqual([destination])
     expect(remainingPlaces(2, indices, places)).toEqual([destination])
   })
+
+  it('caps remaining places at 5 and keeps the destination last', () => {
+    const places = [
+      { latitude: 10.6, longitude: 20.3 },
+      { latitude: 10.7, longitude: 20.4 },
+      { latitude: 10.8, longitude: 20.5 },
+      { latitude: 10.9, longitude: 20.6 },
+      { latitude: 11.0, longitude: 20.7 },
+      { latitude: 11.05, longitude: 20.8 },
+      destination,
+    ]
+    const indices = [1, 2, 3, 4, 5, 6, 7]
+
+    expect(remainingPlaces(0, indices, places)).toEqual([
+      places[0],
+      places[1],
+      places[2],
+      places[3],
+      destination,
+    ])
+  })
 })

@@ -968,6 +968,7 @@ export function PlanTripScreen() {
     setDriveFinished(false)
     setReroutedNotice(false)
     setRerouting(false)
+    setError(null)
     applySimulatedPosition(vertexPosition(firstVertex))
     startDriveTimer()
   }

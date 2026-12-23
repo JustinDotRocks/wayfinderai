@@ -100,5 +100,8 @@ export function remainingPlaces<T extends DrivePoint>(
     }
     remaining.push(destination)
   }
+  if (remaining.length > 5) {
+    return [...remaining.slice(0, 4), destination]
+  }
   return remaining
 }
