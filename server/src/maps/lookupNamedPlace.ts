@@ -10,6 +10,7 @@ import {
 } from "./choosePlace.js";
 import {
   applyLocalityRule,
+  areaFromPlace,
   createReverseLookupSession,
   isQualifiedQuery,
   matchesActiveRegion,
@@ -17,7 +18,9 @@ import {
   municipalityName,
   namedPlaceClarification,
   namedPlaceWhichClarification,
+  namesMunicipality,
   PLAN_REVERSE_BUDGET,
+  regionallyCompatible,
   relativePlaceMatch,
   verifyPlaceGeographyOrKeep,
   type NamedLookupContext,
@@ -30,6 +33,12 @@ import type {
   Place,
   PlaceChoice,
 } from "./types.js";
+
+type EvaluatedHits = {
+  choice: PlaceChoice;
+  verifiedExact: Place[];
+  verifiedRelative: Place[];
+};
 
 export async function lookupNamedPlace(
   adapter: MapboxAdapter,
@@ -52,6 +61,85 @@ export async function lookupNamedPlace(
         ? await adapter.geocodePlace(queryText, proximity)
         : await adapter.geocodePlace(queryText));
 
+  const firstPass = await evaluateNamedHits(
+    places,
+    queryText,
+    reverse,
+    lookupContext,
+    qualified,
+  );
+  if (firstPass.choice.status === "resolved") {
+    return firstPass.choice;
+  }
+  const firstPassForRetry = await withVerifiedRelativeMatches(
+    firstPass,
+    places,
+    queryText,
+    reverse,
+    lookupContext,
+    qualified,
+  );
+  if (
+    !shouldRetryWithActiveArea(
+      queryText,
+      qualified,
+      lookupContext.activeArea,
+      places,
+      firstPassForRetry,
+    )
+  ) {
+    return firstPass.choice;
+  }
+
+  const activeArea = lookupContext.activeArea!;
+  const retryQuery = activeAreaRetryQuery(queryText, activeArea);
+  const retryPlaces = proximity
+    ? await adapter.geocodePlace(retryQuery, proximity)
+    : await adapter.geocodePlace(retryQuery);
+  const retry = await withVerifiedRelativeMatches(
+    await evaluateNamedHits(
+      retryPlaces,
+      queryText,
+      reverse,
+      lookupContext,
+      qualified,
+    ),
+    retryPlaces,
+    queryText,
+    reverse,
+    lookupContext,
+    qualified,
+  );
+  const inArea = retryHitsInActiveArea(
+    queryText,
+    activeArea,
+    retry.verifiedExact,
+    retry.verifiedRelative,
+  );
+  if (inArea.length === 1) {
+    return { status: "resolved", place: inArea[0]! };
+  }
+  if (inArea.length > 1) {
+    return namedPlaceClarification(queryText, inArea, false, false);
+  }
+  return firstPass.choice;
+}
+
+async function evaluateNamedHits(
+  places: Place[],
+  queryText: string,
+  reverse: ReverseLookupSession,
+  lookupContext: NamedLookupContext,
+  qualified: boolean,
+): Promise<EvaluatedHits> {
+  let verifiedExact: Place[] = [];
+  let verifiedRelative: Place[] = [];
+  const finish = (choice: PlaceChoice): EvaluatedHits => ({
+    choice,
+    verifiedExact,
+    verifiedRelative,
+  });
+
   const verifiedPlaces: Place[] = [];
   const exactCandidates: Place[] = [];
   const partialCandidates: Place[] = [];
@@ -65,7 +153,7 @@ export async function lookupNamedPlace(
     }
   }
 
-  const verifiedExact: Place[] = [];
+  const verifiedExactHits: Place[] = [];
   let unverifiedExact = 0;
   let exactBudgetExhausted = false;
 
@@ -117,27 +205,28 @@ export async function lookupNamedPlace(
     if (remainingConflict || remainingMissing) {
       continue;
     }
-    verifiedExact.push(verification.place);
+    verifiedExactHits.push(verification.place);
   }
 
   if (exactBudgetExhausted && exactCandidates.length > 1) {
-    return namedPlaceClarification(queryText, exactCandidates, false);
+    return finish(namedPlaceClarification(queryText, exactCandidates, false));
   }
-  if (unverifiedExact > 0 && verifiedExact.length + unverifiedExact > 1) {
-    return namedPlaceClarification(queryText, exactCandidates, false);
+  if (unverifiedExact > 0 && verifiedExactHits.length + unverifiedExact > 1) {
+    return finish(namedPlaceClarification(queryText, exactCandidates, false));
   }
-  if (unverifiedExact > 0 && verifiedExact.length === 0) {
-    return namedPlaceClarification(queryText, exactCandidates, true);
+  if (unverifiedExact > 0 && verifiedExactHits.length === 0) {
+    return finish(namedPlaceClarification(queryText, exactCandidates, true));
   }
-  if (exactBudgetExhausted && verifiedExact.length <= 1 && unverifiedExact > 0) {
-    return namedPlaceClarification(queryText, exactCandidates, true);
+  if (exactBudgetExhausted && verifiedExactHits.length <= 1 && unverifiedExact > 0) {
+    return finish(namedPlaceClarification(queryText, exactCandidates, true));
   }
 
-  const distinctExact = collapseDuplicatePlaces(verifiedExact);
+  const distinctExact = collapseDuplicatePlaces(verifiedExactHits);
+  verifiedExact = distinctExact;
   if (distinctExact.length > 1) {
     const activeMunicipality = lookupContext.activeArea?.municipality;
     if (!activeMunicipality) {
-      return namedPlaceClarification(queryText, distinctExact, false, false);
+      return finish(namedPlaceClarification(queryText, distinctExact, false, false));
     }
     const survivors = distinctExact.filter((place) =>
       applyLocalityRule(
@@ -155,9 +244,9 @@ export async function lookupNamedPlace(
         normalizePlaceText(survivorMunicipality) ===
           normalizePlaceText(activeMunicipality)
       ) {
-        return { status: "resolved", place: survivor };
+        return finish({ status: "resolved", place: survivor });
       }
-      return namedPlaceWhichClarification(queryText, distinctExact);
+      return finish(namedPlaceWhichClarification(queryText, distinctExact));
     }
     if (survivors.length === 0) {
       const clarification = namedPlaceWhichClarification(
@@ -165,14 +254,14 @@ export async function lookupNamedPlace(
         distinctExact,
       );
       if (clarification.status !== "clarification") {
-        return clarification;
+        return finish(clarification);
       }
-      return {
+      return finish({
         ...clarification,
         noActiveMunicipalityMatch: true,
-      };
+      });
     }
-    return namedPlaceClarification(queryText, survivors, false, false);
+    return finish(namedPlaceClarification(queryText, survivors, false, false));
   }
   if (distinctExact.length === 1) {
     const place = distinctExact[0]!;
@@ -184,12 +273,12 @@ export async function lookupNamedPlace(
         places,
       )
     ) {
-      return { status: "resolved", place };
+      return finish({ status: "resolved", place });
     }
     if (matchesActiveRegion(place, lookupContext.activeArea)) {
-      return { status: "resolved", place };
+      return finish({ status: "resolved", place });
     }
-    return namedPlaceClarification(queryText, [place], true);
+    return finish(namedPlaceClarification(queryText, [place], true));
   }
 
   const activeMunicipality = lookupContext.activeArea?.municipality;
@@ -210,21 +299,26 @@ export async function lookupNamedPlace(
       }
     }
     const distinctRelative = collapseDuplicatePlaces(relativeMatches);
+    verifiedRelative = distinctRelative;
     if (distinctRelative.length === 1) {
-      return { status: "resolved", place: distinctRelative[0]! };
+      return finish({ status: "resolved", place: distinctRelative[0]! });
     }
     if (distinctRelative.length > 1) {
-      return namedPlaceClarification(queryText, distinctRelative, false, false);
+      return finish(
+        namedPlaceClarification(queryText, distinctRelative, false, false),
+      );
     }
   }
 
   if (exactCandidates.length === 0 && partialCandidates.length === 0) {
-    return offerVerifiedFallbackHits(
-      queryText,
-      places,
-      reverse,
-      lookupContext.activeArea,
-      qualified,
+    return finish(
+      await offerVerifiedFallbackHits(
+        queryText,
+        places,
+        reverse,
+        lookupContext.activeArea,
+        qualified,
+      ),
     );
   }
 
@@ -259,15 +353,162 @@ export async function lookupNamedPlace(
         places,
       )
     ) {
-      return fallback;
+      return finish(fallback);
     }
-    return namedPlaceClarification(queryText, [fallback.place], true);
+    return finish(namedPlaceClarification(queryText, [fallback.place], true));
   }
-  return namedPlaceClarification(
-    queryText,
-    labelPlaces,
-    fallback.question.startsWith("Please confirm") || labelPlaces.length > 0,
+  return finish(
+    namedPlaceClarification(
+      queryText,
+      labelPlaces,
+      fallback.question.startsWith("Please confirm") || labelPlaces.length > 0,
+    ),
   );
+}
+
+async function withVerifiedRelativeMatches(
+  evaluated: EvaluatedHits,
+  places: Place[],
+  queryText: string,
+  reverse: ReverseLookupSession,
+  lookupContext: NamedLookupContext,
+  qualified: boolean,
+): Promise<EvaluatedHits> {
+  const activeMunicipality = lookupContext.activeArea?.municipality;
+  if (
+    qualified ||
+    !activeMunicipality ||
+    evaluated.verifiedRelative.length > 0
+  ) {
+    return evaluated;
+  }
+  return {
+    ...evaluated,
+    verifiedRelative: await collectVerifiedRelativeMatches(
+      places,
+      queryText,
+      reverse,
+      activeMunicipality,
+    ),
+  };
+}
+
+async function collectVerifiedRelativeMatches(
+  places: Place[],
+  queryText: string,
+  reverse: ReverseLookupSession,
+  activeMunicipality: string,
+): Promise<Place[]> {
+  const relativeMatches: Place[] = [];
+  for (const candidate of places) {
+    const verification = await verifyPlaceGeographyOrKeep(candidate, reverse, {
+      locality: true,
+      queryText,
+    });
+    if (verification.status !== "verified") {
+      continue;
+    }
+    if (relativePlaceMatch(queryText, verification.place, activeMunicipality)) {
+      relativeMatches.push(verification.place);
+    }
+  }
+  return collapseDuplicatePlaces(relativeMatches);
+}
+
+function shouldRetryWithActiveArea(
+  queryText: string,
+  qualified: boolean,
+  activeArea: GeographicArea | undefined,
+  firstPassPlaces: Place[],
+  firstPass: EvaluatedHits,
+): boolean {
+  const activeMunicipality = activeArea?.municipality;
+  if (qualified || !activeMunicipality) {
+    return false;
+  }
+  if (namesMunicipality(queryText, activeMunicipality, firstPassPlaces)) {
+    return false;
+  }
+  if (firstPass.choice.status === "resolved") {
+    return false;
+  }
+  return !hasLocalExactOrRelativeMatch(
+    queryText,
+    activeMunicipality,
+    firstPass.verifiedExact,
+    firstPass.verifiedRelative,
+  );
+}
+
+function hasLocalExactOrRelativeMatch(
+  queryText: string,
+  activeMunicipality: string,
+  verifiedExact: Place[],
+  verifiedRelative: Place[],
+): boolean {
+  const localExact = verifiedExact.some((place) => {
+    const candidateMunicipality = municipalityName(place);
+    return (
+      nameMatchKind(queryText, place) === "exact" &&
+      Boolean(candidateMunicipality) &&
+      normalizePlaceText(candidateMunicipality!) ===
+        normalizePlaceText(activeMunicipality)
+    );
+  });
+  if (localExact) {
+    return true;
+  }
+  return verifiedRelative.some((place) =>
+    relativePlaceMatch(queryText, place, activeMunicipality),
+  );
+}
+
+function activeAreaRetryQuery(
+  queryText: string,
+  activeArea: GeographicArea,
+): string {
+  const municipality = activeArea.municipality!;
+  if (activeArea.regionName) {
+    return `${queryText}, ${municipality}, ${activeArea.regionName}`;
+  }
+  return `${queryText}, ${municipality}`;
+}
+
+function retryHitsInActiveArea(
+  queryText: string,
+  activeArea: GeographicArea,
+  verifiedExact: Place[],
+  verifiedRelative: Place[],
+): Place[] {
+  const activeMunicipality = activeArea.municipality;
+  if (!activeMunicipality) {
+    return [];
+  }
+  const candidates = [
+    ...verifiedExact.filter(
+      (place) => nameMatchKind(queryText, place) === "exact",
+    ),
+    ...verifiedRelative.filter((place) =>
+      relativePlaceMatch(queryText, place, activeMunicipality),
+    ),
+  ].filter((place) => retryHitInActiveArea(place, activeArea));
+  return collapseDuplicatePlaces(candidates);
+}
+
+function retryHitInActiveArea(
+  place: Place,
+  activeArea: GeographicArea,
+): boolean {
+  const candidateMunicipality = municipalityName(place);
+  if (
+    !activeArea.municipality ||
+    !candidateMunicipality ||
+    normalizePlaceText(candidateMunicipality) !==
+      normalizePlaceText(activeArea.municipality)
+  ) {
+    return false;
+  }
+  return regionallyCompatible(areaFromPlace(place), activeArea);
 }
 
 async function offerVerifiedFallbackHits(
