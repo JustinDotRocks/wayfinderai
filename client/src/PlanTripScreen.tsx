@@ -339,6 +339,18 @@ function displayAreaText(area: DisplayArea | null, failed: boolean): string {
     .join(', ')
 }
 
+const TRIP_REQUEST_MAX_LENGTH = 2000
+
+function tripRequestWithAnswers(
+  trimmedRequest: string,
+  answers: string[],
+): string {
+  return [
+    trimmedRequest,
+    ...answers.map((answer) => `Clarification answer: ${answer}`),
+  ].join('\n')
+}
+
 function planRequestBody(
   tripRequest: string,
   locationView: LocationView,
@@ -417,6 +429,7 @@ export function PlanTripScreen() {
   const [clarification, setClarification] = useState<ClarificationView | null>(
     null,
   )
+  const [clarificationAnswers, setClarificationAnswers] = useState<string[]>([])
   const [draft, setDraft] = useState<DraftPlan | null>(null)
   const [city, setCity] = useState('')
   const [region, setRegion] = useState('')
@@ -562,14 +575,19 @@ export function PlanTripScreen() {
     }
   }
 
-  async function handlePlan() {
-    setClarification(null)
+  async function sendPlan(answers: string[]) {
     setDraft(null)
     setError(null)
 
-    const tripRequest = request.trim()
-    if (tripRequest === '') {
+    const trimmedRequest = request.trim()
+    if (trimmedRequest === '') {
       setError({ message: 'Trip request is required', retryable: false })
+      return
+    }
+
+    const tripRequest = tripRequestWithAnswers(trimmedRequest, answers)
+    if (tripRequest.length > TRIP_REQUEST_MAX_LENGTH) {
+      setError({ message: 'Trip request is too long', retryable: false })
       return
     }
 
@@ -661,10 +679,22 @@ export function PlanTripScreen() {
         })
         return
       }
+      setClarification(null)
       setDraft(parsed.draft)
     } finally {
       setPlanning(false)
     }
+  }
+
+  function handlePlan() {
+    setClarificationAnswers([])
+    void sendPlan([])
+  }
+
+  function answerClarification(option: string) {
+    const next = [...clarificationAnswers, option]
+    setClarificationAnswers(next)
+    void sendPlan(next)
   }
 
   return (
@@ -722,7 +752,12 @@ export function PlanTripScreen() {
         </p>
       ) : null}
       {error?.retryable && !planning ? (
-        <button type="button" onClick={handlePlan}>
+        <button
+          type="button"
+          onClick={() => {
+            void sendPlan(clarificationAnswers)
+          }}
+        >
           Try again
         </button>
       ) : null}
@@ -731,7 +766,15 @@ export function PlanTripScreen() {
           <p>{clarification.question}</p>
           <ul>
             {clarification.options.map((option, index) => (
-              <li key={`${index}-${option}`}>{option}</li>
+              <li key={`${index}-${option}`}>
+                <button
+                  type="button"
+                  disabled={planning}
+                  onClick={() => answerClarification(option)}
+                >
+                  {option}
+                </button>
+              </li>
             ))}
           </ul>
         </section>

@@ -327,12 +327,11 @@ describe('Plan a trip request', () => {
 
     expect(screen.getByText('Downtown')).toBeInTheDocument()
     expect(screen.getByText('The harbor')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Downtown' })).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Downtown' }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'The harbor' }),
-    ).not.toBeInTheDocument()
+      screen.getByRole('button', { name: 'The harbor' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('list')).toBeInTheDocument()
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('list', { name: 'Draft stops' }),
